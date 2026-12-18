@@ -32,7 +32,7 @@
     if (reducedMotion()) { sprite.pauseAnimations(); sprite.setCurrentTime(0); } else sprite.unpauseAnimations();
   }
   // A board's page link is taken as well as its ID.
-  const boardIdOf = (value) => /^(?:https?:\/\/)?(?:www\.)?magma\.com\/d\/([\w-]+)/i.exec(value.trim())?.[1] || value.trim();
+  const boardIdOf = (value) => /^(?:https?:\/\/)?(?:www\.)?magma\.com\/d\/([\w-]+)(?=[/?#]|$)/i.exec(value.trim())?.[1] || value.trim();
   const TOAST_ICON = { info: '#i-info', ok: '#i-ok', error: '#i-alert' };
   // The gallery toast, plus a separate live region because a node that was hidden is not reliably announced.
   function toast(message, kind = 'info') {
@@ -500,7 +500,7 @@
     const clearButton = (name) => `<button type="button" class="icon-btn" data-clear="${name}" title="${esc(t('admin.board.clear'))}" aria-label="${esc(t('admin.board.clear'))}">${icon('i-close')}</button>`;
     container.innerHTML = `<form class="admin-form admin-fields admin-board-settings" novalidate>
       ${field(t('admin.board.name'), `<input id="board-name" name="name" required maxlength="60" autocomplete="off" aria-describedby="board-name-error"><p class="form-error" id="board-name-error" role="alert" hidden></p>`, 'board-name')}
-      ${field(t('admin.board.magmaId'), `<input id="board-magma_id" name="magma_id" required maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="board-magma_id-hint board-magma_id-error"><p class="admin-hint" id="board-magma_id-hint">${esc(t('admin.board.magmaIdHint'))}</p><p class="form-error" id="board-magma_id-error" role="alert" hidden></p>`, 'board-magma_id')}
+      ${field(t('admin.board.magmaId'), `<input id="board-magma_id" name="magma_id" required maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="board-magma_id-hint board-magma_id-error"><p class="admin-hint" id="board-magma_id-hint">${esc(t('admin.board.magmaIdHint'))}</p><p class="form-error" id="board-magma_id-error" role="alert" hidden></p>`, 'board-magma_id')}
       ${field(t('admin.board.format'), seg('format', [['jpg', 'JPG'], ['png', 'PNG']], t('admin.board.format')))}
       ${field(t('admin.board.frequency'), `${seg('schedule_mode', [['global', t('admin.board.followGlobal', { schedule: overview.schedule || '—' })], ['custom', t('admin.board.custom')]], t('admin.board.frequency'))}<input name="schedule" id="board-schedule-custom" placeholder="*/10 * * * * / @every 5m" aria-label="${esc(t('schedule.plan'))}" aria-describedby="board-schedule-error"><p class="form-error" id="board-schedule-error" role="alert" hidden></p>`)}
       ${field(t('admin.board.window'), `<div class="admin-window">${['sync_from', 'sync_until'].map((name) => `<div class="admin-window-end"><label class="admin-sublabel" for="board-${name}">${esc(t(name === 'sync_from' ? 'admin.board.start' : 'admin.board.end'))}</label><div class="admin-input-clear"><input id="board-${name}" name="${name}" type="datetime-local" step="1" aria-describedby="board-window-error board-window-hint">${clearButton(name)}</div></div>`).join('')}</div><p class="admin-hint" id="board-window-hint" aria-live="polite"></p><p class="form-error" id="board-window-error" role="alert" hidden></p>`)}
@@ -694,7 +694,6 @@
         const details = $('#board-data-stats', content);
         if (details) details.innerHTML = dataStats();
         content.querySelectorAll('[data-maintenance]').forEach((button) => { button.disabled = locked(); });
-        if (reloadHistory) await reloadHistory();
       }
       async function headerAction(kind) {
         if (headerBusy) return;
@@ -708,6 +707,7 @@
             toast(fetch.result === 'saved' ? t('fetch.saved') : fetch.result === 'unchanged' ? t('fetch.unchanged') : t('fetch.failed', { msg: fetch.message || t(`fail.${fetch.code || 'other'}`) }), fetch.result === 'error' ? 'error' : 'ok');
           }
           await refresh();
+          if (kind === 'fetch' && reloadHistory) await reloadHistory();
         } catch (err) { if (context.isCurrent()) toast(err.message, 'error'); }
         finally { headerBusy = false; if (context.isCurrent()) paintHeader(); }
       }
@@ -718,9 +718,11 @@
         const cookieEditor = renderBoardCookie(cookies, board, context);
         setUnsavedGuard(() => editor.dirty() || cookieEditor.dirty());
       } else if (tab === 'history') {
+        let request = 0;
         const load = async () => {
+          const seq = ++request;
           const result = await api(`/api/admin/history?board=${encodeURIComponent(board.id)}`);
-          if (context.isCurrent()) content.innerHTML = historyHTML(result.items || [], false);
+          if (context.isCurrent() && seq === request) content.innerHTML = historyHTML(result.items || [], false);
         };
         const show = async () => {
           loading(content);
