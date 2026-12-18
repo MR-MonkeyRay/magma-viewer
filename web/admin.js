@@ -680,14 +680,17 @@
       detail.append(header, guide, tabs, content);
       const tab = route.tab || 'settings';
       tabs.innerHTML = ['settings', 'history', 'data'].map((key) => `<a href="${boardURL(board.id, key)}" ${key === tab ? 'aria-current="page"' : ''}>${esc(t(`admin.board.${key}`))}</a>`).join('');
-      let headerBusy = false, headerSignature = '', guideSignature = '', guideError = '', reloadHistory = null;
+      let headerBusy = false, headerSignature = '', guideSignature = '', guideError = '', cookieRefused = false, reloadHistory = null;
       const dataStats = () => stat('admin.images', fmtNum(board.count)) + stat('admin.originalBytes', bytes(board.bytes)) + stat('admin.latest', dateTime(board.latest)) + stat('admin.board.createdAt', dateTime(board.created)) + stat('admin.board.id', board.id);
       const locked = () => !!overview.maintenance || [...items, ...others].some((item) => operationRunning(item.operation));
       // A new board is paused and empty: try one fetch first, then let the schedule take over.
       function paintGuide() {
         const { cookie, token } = board;
-        const ready = !!cookie && cookie.source !== 'none' && !(token && validTime(token.expires) && new Date(token.expires) <= new Date());
-        const step = !board.count ? (ready ? 'first' : 'noCookie') : board.count === 1 && board.paused ? 'saved' : '';
+        const past = (time) => validTime(time) && new Date(time) <= new Date();
+        const ready = !!cookie && cookie.source !== 'none' && !(token && past(token.expires)) && !cookieRefused;
+        // Nothing to suggest while the board is archived or deleted, once its period is over, or while it waits to start.
+        const over = past(board.sync_until) || !items.some((item) => item.id === board.id);
+        const step = over ? '' : !board.count ? (!ready ? 'noCookie' : board.state === 'pending' ? '' : 'first') : board.count === 1 && board.paused ? 'saved' : '';
         const signature = JSON.stringify([step, headerBusy, guideError]);
         if (signature === guideSignature) return;
         guideSignature = signature;
@@ -696,10 +699,13 @@
         if (!step) { guide.innerHTML = ''; if (focused) $('[aria-current]', tabs)?.focus({ preventScroll: true }); return; }
         const kind = step === 'saved' ? 'schedule' : 'fetch';
         // Not disabled while it works, which would drop the keyboard focus; headerAction ignores a second press.
-        const action = step === 'noCookie' ? `<a class="btn primary" href="#cookie"><span>${esc(t('admin.guide.cookie'))}</span></a>`
+        // A cookie of the board's own is what counts for it, not the shared one.
+        const own = cookie?.source === 'board';
+        const action = step === 'noCookie' ? `<a class="btn primary" href="${own ? boardURL(board.id, 'settings') : '#cookie'}"><span>${esc(t('admin.guide.cookie'))}</span></a>`
           : `<button type="button" class="btn primary${headerBusy === kind ? ' loading' : ''}" aria-busy="${headerBusy === kind}"><span class="spinner" aria-hidden="true"></span>${icon(kind === 'fetch' ? 'i-refresh' : 'i-check')}<span>${esc(t(kind === 'fetch' ? 'admin.guide.fetch' : 'admin.guide.auto'))}</span></button>`;
         guide.innerHTML = `<div><p>${esc(t(`admin.guide.${step}`))}</p>${guideError && step !== 'saved' ? `<p class="form-error">${esc(guideError)}</p>` : ''}</div>${action}`;
         $('button', guide)?.addEventListener('click', () => headerAction(kind));
+        if (own && tab === 'settings') $('a', guide)?.addEventListener('click', (event) => { event.preventDefault(); $('#board-cookie', content).focus(); });
         if (focused) $('.btn', guide).focus({ preventScroll: true });
       }
       function paintHeader() {
@@ -727,25 +733,32 @@
       async function headerAction(kind) {
         if (headerBusy) return;
         headerBusy = kind; paintHeader();
+        let result;
         try {
-          const result = await api(`/api/${kind}?board=${encodeURIComponent(board.id)}`, kind === 'schedule' ? json('POST', { paused: !board.paused }) : { method: 'POST' });
+          result = await api(`/api/${kind}?board=${encodeURIComponent(board.id)}`, kind === 'schedule' ? json('POST', { paused: !board.paused }) : { method: 'POST' });
           if (!context.isCurrent()) return;
-          if (kind === 'schedule') { board = { ...board, ...result.board }; toast(t(board.paused ? 'schedule.pausedToast' : 'schedule.resumedToast'), 'ok'); }
+          if (result.board) board = { ...board, ...result.board };
+          if (kind === 'schedule') toast(t(board.paused ? 'schedule.pausedToast' : 'schedule.resumedToast'), 'ok');
           else {
             const fetch = result.fetch || {};
             guideError = ['saved', 'unchanged'].includes(fetch.result) ? '' : t('fetch.failed', { msg: fetch.message || t(`fail.${fetch.code || 'other'}`) });
-            toast(guideError || t(`fetch.${fetch.result}`), fetch.result === 'error' ? 'error' : 'ok');
+            cookieRefused = fetch.code === 'auth';
+            toast(guideError || t(`fetch.${fetch.result}`), guideError ? 'error' : 'ok');
+            if (reloadHistory) await reloadHistory(); // before the guide offers its next step, which waits for this one
           }
           await refresh();
-          if (kind === 'fetch' && reloadHistory) await reloadHistory();
-        } catch (err) { if (context.isCurrent()) toast(err.message, 'error'); }
+        } catch (err) {
+          if (!context.isCurrent()) return;
+          if (kind === 'fetch' && !result) guideError = err.message;
+          toast(err.message, 'error');
+        }
         finally { headerBusy = false; if (context.isCurrent()) paintHeader(); }
       }
       paintHeader();
       if (tab === 'settings') {
         const settings = el('div'), cookies = el('div'); content.append(settings, cookies);
-        const editor = renderBoardSettings(settings, board, overview, context, async (result) => { board = { ...board, ...result }; paintHeader(); await refresh(); });
-        const cookieEditor = renderBoardCookie(cookies, board, context, (data) => { board = { ...board, cookie: data, token: data.token }; guideError = ''; paintGuide(); });
+        const editor = renderBoardSettings(settings, board, overview, context, async (result) => { board = { ...board, ...result }; guideError = ''; cookieRefused = false; paintHeader(); await refresh(); });
+        const cookieEditor = renderBoardCookie(cookies, board, context, (data) => { board = { ...board, cookie: data, token: data.token }; guideError = ''; cookieRefused = false; paintGuide(); });
         setUnsavedGuard(() => editor.dirty() || cookieEditor.dirty());
       } else if (tab === 'history') {
         let request = 0;
