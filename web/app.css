@@ -1247,6 +1247,7 @@ a.linkish { text-decoration: none; }
   .now-clock { grid-area: clock; }
   .now-facts { grid-area: facts; grid-template-columns: repeat(4, auto); justify-content: start; padding: 0 0 0 24px; border-block: 0; border-left: 2px dashed var(--line); }
   .now-actions { grid-area: actions; }
+  .now-actions .btn { flex: none; padding: 0 14px; }
   .now-task { grid-area: task; display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; padding-top: 10px; border-top: 2px dashed var(--line); }
   .now-task dd { text-align: left; margin-right: 12px; }
   .now-warn { grid-area: warn; margin-top: 8px; }

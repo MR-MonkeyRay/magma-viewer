@@ -691,7 +691,9 @@
         // Nothing to suggest while the board is archived or deleted, once its period is over, or while it waits to start.
         const over = past(board.sync_until) || !items.some((item) => item.id === board.id);
         const step = over ? '' : !board.count ? (!ready ? 'noCookie' : board.state === 'pending' ? '' : 'first') : board.count === 1 && board.paused ? 'saved' : '';
-        const signature = JSON.stringify([step, headerBusy, guideError]);
+        // A cookie of the board's own is what counts for it, not the shared one.
+        const own = cookie?.source === 'board';
+        const signature = JSON.stringify([step, own, headerBusy, guideError]);
         if (signature === guideSignature) return;
         guideSignature = signature;
         const focused = guide.contains(document.activeElement);
@@ -699,13 +701,15 @@
         if (!step) { guide.innerHTML = ''; if (focused) $('[aria-current]', tabs)?.focus({ preventScroll: true }); return; }
         const kind = step === 'saved' ? 'schedule' : 'fetch';
         // Not disabled while it works, which would drop the keyboard focus; headerAction ignores a second press.
-        // A cookie of the board's own is what counts for it, not the shared one.
-        const own = cookie?.source === 'board';
         const action = step === 'noCookie' ? `<a class="btn primary" href="${own ? boardURL(board.id, 'settings') : '#cookie'}"><span>${esc(t('admin.guide.cookie'))}</span></a>`
           : `<button type="button" class="btn primary${headerBusy === kind ? ' loading' : ''}" aria-busy="${headerBusy === kind}"><span class="spinner" aria-hidden="true"></span>${icon(kind === 'fetch' ? 'i-refresh' : 'i-check')}<span>${esc(t(kind === 'fetch' ? 'admin.guide.fetch' : 'admin.guide.auto'))}</span></button>`;
         guide.innerHTML = `<div><p>${esc(t(`admin.guide.${step}`))}</p>${guideError && step !== 'saved' ? `<p class="form-error">${esc(guideError)}</p>` : ''}</div>${action}`;
         $('button', guide)?.addEventListener('click', () => headerAction(kind));
-        if (own && tab === 'settings') $('a', guide)?.addEventListener('click', (event) => { event.preventDefault(); $('#board-cookie', content).focus(); });
+        if (own && tab === 'settings') $('a', guide)?.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation(); // the page's own link handler would open the tab afresh
+          $('#board-cookie', content).focus();
+        });
         if (focused) $('.btn', guide).focus({ preventScroll: true });
       }
       function paintHeader() {
@@ -769,7 +773,8 @@
         };
         const show = async () => {
           loading(content);
-          try { await load(); } catch (err) { if (context.isCurrent()) showError(content, err, show); }
+          const seq = request + 1;
+          try { await load(); } catch (err) { if (context.isCurrent() && seq === request) showError(content, err, show); }
         };
         reloadHistory = load; // a fetch started from the header adds a record
         await show();
