@@ -735,7 +735,11 @@
       || (focus && el.gallery.querySelector(`.tile[data-i="${state.items.findIndex((it) => it.name === focus)}"]`));
     if (node) {
       measureBars(); // a link opened just now may get here before the toolbar has been measured
-      const top = node.getBoundingClientRect().top + scrollY - el.bar.offsetHeight - (el.historyBar.offsetHeight - histShift) - 8;
+      // Further down the page a heading above it sticks under the toolbar, which is not where its pictures are.
+      node.style.position = 'static';
+      const y = node.getBoundingClientRect().top + scrollY;
+      node.style.position = '';
+      const top = y - el.bar.offsetHeight - (el.historyBar.offsetHeight - histShift) - 8;
       window.scrollTo({ top: Math.max(0, top), behavior: reduced() ? 'auto' : 'smooth' });
       replay(node, 'landed'); // near the end of the page it cannot reach the top, so it is pointed out as well
     }
@@ -1845,7 +1849,7 @@
   // ---------- compare ----------
   // The picture shown is compared with the one before it, or with the other of two picked pictures: the older one
   // lies over it, cut at the slider, or the difference is drawn with the changed pixels marked.
-  const cmp = { on: false, mode: 'slide', pos: 50, pin: null, seq: 0, diff: null };
+  const cmp = { on: false, mode: 'slide', pos: 50, pin: null, seq: 0, diff: null, failed: false };
   const cmpBase = (i) => (cmp.pin && cmp.pin.for === state.items[i].name ? cmp.pin.item : olderItem(i));
 
   // The overlay covers the picture exactly.
@@ -1899,6 +1903,7 @@
   function renderCmp() {
     const on = cmp.on && state.lbIndex >= 0;
     const seq = ++cmp.seq;
+    cmp.failed = false;
     const base = on ? cmpBase(state.lbIndex) : null;
     el.lb.classList.toggle('comparing', on);
     el.lbCompare.setAttribute('aria-pressed', String(on));
@@ -1917,13 +1922,14 @@
     const src = boardURL(`/preview/${enc(base.name)}`);
     if (el.cmpOld.getAttribute('src') !== src && !(cmp.pic && cmp.pic.src === src)) {
       // Its thumbnail stands in, so that the divider has the older picture to show from the start.
-      el.cmpOld.src = boardURL(`/thumb/${enc(base.name)}`);
+      const thumb = boardURL(`/thumb/${enc(base.name)}`);
+      if (el.cmpOld.getAttribute('src') !== thumb) el.cmpOld.src = thumb;
       if (cmp.pic) cmp.pic.drop();
       const pic = cmp.pic = offscreen(src, 'high');
       pic.done.then((ok) => {
         if (cmp.pic !== pic) return;
         cmp.pic = null;
-        if (ok) el.cmpOld.src = src;
+        if (ok) el.cmpOld.src = src; else cmp.failed = true; // recover() asks again
       });
     }
     el.cmpOld.alt = t('cmp.old', { time: fmtFull(new Date(base.time)) });
@@ -1950,36 +1956,40 @@
   }
 
   // Two picked pictures: the newer one opens, compared with the older one.
-  let pairing = false;
+  let pairing = null; // tells whether the pair being looked up is still wanted
   async function comparePicked() {
-    if (state.selected.size !== 2 || pairing) return;
+    if (state.selected.size !== 2 || (pairing && pairing())) return;
     // Moving on (another page, a picture opened, a different selection) while the pair is looked up drops it.
     let seq = routeSeq;
     const names = [...state.selected];
     const current = () => seq === routeSeq && state.selected.size === 2 && names.every((n) => state.selected.has(n));
-    let pair;
-    pairing = true;
+    pairing = current;
     busy(true);
-    try { pair = await Promise.all(names.map(findItem)); } catch (e) { if (current()) toast(t('load.failedLater'), 'error'); return; } finally { pairing = false; busy(false); }
-    if (!current()) return;
-    if (pair.includes(null)) { toast(t('err.image_not_found'), 'error'); return; }
+    try { if (!(await findPair(names, current, () => { leaveRoute(); seq = routeSeq; }))) return; }
+    finally { busy(false); if (pairing === current) pairing = null; }
+    maybeTour();
+  }
+  async function findPair(names, current, leave) {
+    let pair;
+    try { pair = await Promise.all(names.map(findItem)); } catch (e) { if (current()) toast(t('load.failedLater'), 'error'); return false; }
+    if (!current()) return false;
+    if (pair.includes(null)) { toast(t('err.image_not_found'), 'error'); return false; }
     const [older, newer] = pair.sort((a, b) => new Date(a.time) - new Date(b.time));
     let i = state.items.findIndex((it) => it.name === newer.name);
     if (i < 0) {
       // Its page is shown first, as when a link is opened; the same checks keep a stale pair from showing it. A day
       // being shown stays until that page arrives, which ends it unless the day is on the page.
-      leaveRoute();
-      seq = routeSeq;
-      if (!(await load({ around: newer.name, guard: current }))) return;
+      leave();
+      if (!(await load({ around: newer.name, guard: current, to: { hash: 'write' } }))) return false;
       i = state.items.findIndex((it) => it.name === newer.name);
-      if (i < 0) return;
+      if (i < 0) return false;
     }
     openLightbox(i, 0, imgFor(i));
     cmp.pin = { for: newer.name, item: older };
     cmp.on = true;
     resetZoom();
     renderCmp();
-    maybeTour();
+    return true;
   }
 
   const wideScreen = window.matchMedia('(min-width: 1100px)');
@@ -1989,7 +1999,9 @@
   sheet.addEventListener('change', () => { if (sheet.matches && state.lbIndex >= 0) setInfo(false); });
   function setInfo(on, save) {
     closeMenu();
+    const inside = !on && $('#lb-panel').contains(document.activeElement);
     el.lb.classList.toggle('info-open', on);
+    if (inside && state.lbIndex >= 0) el.lbInfo.focus({ preventScroll: true });
     el.lbInfo.setAttribute('aria-pressed', String(on));
     if (save) store.set('info', on ? '1' : '0');
     if (state.lbIndex < 0) return;
@@ -2251,7 +2263,7 @@
     clampPan();
     const it = state.items[state.lbIndex];
     const want = fullSrc(it, s);
-    if (want.startsWith('/img/') && !img.getAttribute('src').startsWith('/img/') && lbSrcs[lbSrcs.length - 1] !== want) {
+    if (want.startsWith('/img/') && !img.getAttribute('src').startsWith('/img/') && (lbFailed || lbSrcs[lbSrcs.length - 1] !== want)) {
       sharpen(/\/thumb\//.test(img.src) ? [boardURL(`/preview/${enc(it.name)}`), want] : [want]);
     }
     applyZoom();
@@ -3150,11 +3162,8 @@
     // Esc undoes one layer at a time: the zoom, then a detail sheet covering the picture, then the lightbox.
     else if (e.key === 'Escape') {
       if (zoom.on) resetZoom();
-      else if (sheet.matches && el.lb.classList.contains('info-open')) {
-        const inside = $('#lb-panel').contains(document.activeElement);
-        setInfo(false);
-        if (inside) el.lbInfo.focus();
-      } else closeLightbox();
+      else if (sheet.matches && el.lb.classList.contains('info-open')) setInfo(false);
+      else closeLightbox();
     }
     else if (e.key === 'ArrowLeft') step(-1);
     else if (e.key === 'ArrowRight') step(1);
@@ -3525,6 +3534,7 @@
     if (overview.failed) loadOverview();
     if (el.now.dataset.thumb && !reel.playing && !reel.dragging) renderNow();
     if (lbFailed) sharpen(lbSrcs);
+    if (cmp.failed) renderCmp();
   }
 
   let pollSeq = 0;
@@ -3640,7 +3650,8 @@
     if (!boards.ready || !state.board) return;
     if (new URL(e.oldURL).searchParams.get('board') !== new URL(e.newURL).searchParams.get('board')) return; // popstate restored the board and hash together
     leaveRoute();
-    if (!aim && location.hash === pageHash()) return; // closing the lightbox, or back from a page that failed to load
+    // Closing the lightbox, or back from a page that failed to load. With nothing on screen there is no page to keep.
+    if (!aim && location.hash === pageHash() && !el.gallery.querySelector('.load-error')) return;
     const link = readHash();
     if (link.img) { if (state.lbIndex < 0) openLinked(link.img, { restore: true }); }
     else if (link.date) goDate(link.date, false);

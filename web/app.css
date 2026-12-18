@@ -154,8 +154,8 @@
 * { box-sizing: border-box; }
 /* The gutter stays when the lightbox locks scrolling, so the page behind does not shift. */
 html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
-html.lb-open { background: #1a0e18; }
 html.tour-open { background: color-mix(in srgb, rgb(26, 14, 24) 62%, var(--board)); } /* the gutter is dimmed like the page */
+html.lb-open { background: #1a0e18; }
 /* Polka dots on the board, like the inside of a sticker book. */
 body {
   margin: 0; min-height: 100vh; min-height: 100dvh;
@@ -719,7 +719,7 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
   25% { opacity: 1; transform: translate(-14px, -4px) scale(1.15); }
   100% { opacity: 0; transform: translate(-38px, 4px) scale(.8) rotate(-20deg); }
 }
-.view-grid .tile.selected .tile-dl { opacity: 0 !important; pointer-events: none; }
+.view-grid .tile.selected .tile-dl { visibility: hidden; }
 @keyframes pop { from { transform: scale(0); } }
 .selecting .tile-open { cursor: pointer; }
 
@@ -1326,7 +1326,7 @@ a.linkish { text-decoration: none; }
   .board-switch { padding: 0 8px; }
 }
 /* Anchored to its button the menu would run off the right edge. */
-@media (max-width: 720px) {
+@media (max-width: 800px) {
   .board-menu { position: fixed; top: calc(var(--bar-h) + 4px); left: 8px; right: 8px; width: auto; max-width: 480px; }
 }
 @media (max-width: 400px) {
