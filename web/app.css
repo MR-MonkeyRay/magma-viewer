@@ -1251,13 +1251,16 @@ a.linkish { text-decoration: none; }
   .now-task dd { text-align: left; margin-right: 12px; }
   .now-warn { grid-area: warn; margin-top: 8px; }
 }
-@media (max-width: 900px) {
+@media (max-width: 1160px) {
   .now-card { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "state actions" "clock actions" "facts facts" "task task" "warn warn"; }
-  .now-facts { grid-template-columns: repeat(2, auto); padding: 10px 0 0; margin-top: 6px; border-left: 0; border-top: 2px dashed var(--line); gap: 8px 24px; }
+  .now-facts { padding: 10px 0 0; margin-top: 6px; border-left: 0; border-top: 2px dashed var(--line); gap: 8px 24px; }
   .now-actions { justify-self: end; }
   /* An earlier picture needs room for the way back; its day and time are there already. */
   .now-state > * { white-space: nowrap; }
   .now.past .now-ago, .now.past .now-day::after { display: none; }
+}
+@media (max-width: 900px) {
+  .now-facts { grid-template-columns: repeat(2, auto); }
 }
 @media (max-width: 760px) {
   .sep { display: none; }
@@ -1272,7 +1275,7 @@ a.linkish { text-decoration: none; }
     margin: 0 0 max(8px, env(safe-area-inset-bottom)); padding: 14px 16px; gap: 14px; background: rgba(45, 28, 41, 0.9);
   }
   .lb-panel > * { flex: none; }
-  .lbp-head { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding-right: 84px; }
+  .lbp-head { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding-right: 92px; }
   .lbp-close {
     position: absolute; top: -6px; right: -8px; display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 10px;
     border: 0; border-radius: 999px; background: none; color: #f3d5e2; font: 600 var(--fs-sm) var(--font); cursor: pointer;
@@ -1306,9 +1309,14 @@ a.linkish { text-decoration: none; }
   .now { margin-bottom: 20px; }
   .now-stage { padding: 6px 6px 2px; }
   .now-frame { min-height: 140px; }
-  .now-card { padding: 12px 14px; column-gap: 12px; grid-template-areas: "state more" "clock actions" "facts facts" "task task" "warn warn"; }
+  .now-card { padding: 12px 14px; column-gap: 12px; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "state more" "clock actions" "facts facts" "task task" "warn warn"; }
   /* Phones show the time and the actions; the facts and the fetch state open on request. */
   .now-card .now-more { display: inline-flex; grid-area: more; justify-self: end; }
+  /* Short of room, the age gives way first. */
+  .now-state { min-width: 0; gap: 6px; }
+  .now-state > * { flex: none; }
+  .now-day, .now-ago { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .now-ago, .now.past .now-day { flex: 0 1 auto; }
   /* The way back takes its place; kept in the row, so the card is as tall as before while the reel plays. */
   .now.past .now-state { grid-column: 1 / -1; }
   .now.past .now-more { visibility: hidden; }
@@ -1362,8 +1370,10 @@ a.linkish { text-decoration: none; }
 }
 @media (max-width: 360px) {
   #lb-select { display: none; }
+  .now-actions .btn.primary { padding: 0 10px; }
 }
 @media (max-width: 350px) {
+  .now-card { grid-template-areas: "state more" "clock clock" "actions actions" "facts facts" "task task" "warn warn"; }
   .bar { padding: 8px 6px; gap: 4px; }
   .seg { --seg-w: 26px; }
   .icon-btn { width: 30px; }

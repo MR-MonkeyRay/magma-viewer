@@ -877,7 +877,12 @@
     const d = new Date(shown.time);
     el.now.classList.toggle('past', !live);
     el.nowBadge.textContent = live ? t('now.latest') : t('now.past');
+    // On phones the way back and "more" take turns in the same place; the keyboard focus goes along.
+    const more = $('#now-more');
+    const focused = document.activeElement;
     el.nowBack.hidden = live;
+    if (!live && focused === more) el.nowBack.focus({ preventScroll: true });
+    if (live && focused === el.nowBack) (more.offsetParent ? more : $('#now-zoom')).focus({ preventScroll: true });
     renderNowDay(d);
     el.nowTime.dateTime = shown.time;
     el.nowTime.title = fmtFull(d);
@@ -2008,13 +2013,19 @@
   const narrow = window.matchMedia('(max-width: 640px)');
   const sheet = window.matchMedia('(max-width: 900px)'); // the detail panel is a sheet under the picture
   narrow.addEventListener('change', () => { if (state.lbIndex >= 0) updateLightboxMeta(); });
-  sheet.addEventListener('change', () => { if (sheet.matches && state.lbIndex >= 0) setInfo(false); });
+  sheet.addEventListener('change', () => {
+    if (state.lbIndex < 0) return;
+    if (sheet.matches) setInfo(false);
+    // The sheet's own close button is gone now, and the focus with it.
+    else if ([document.body, $('#lbp-close')].includes(document.activeElement)) el.lbInfo.focus({ preventScroll: true });
+  });
   const sheetOpen = () => sheet.matches && el.lb.classList.contains('info-open');
-  function setInfo(on, save) {
+  function setInfo(on, save, move = true) {
     closeMenu();
+    if (on) el.lb.classList.remove('chrome-off');
     const inside = !on && $('#lb-panel').contains(document.activeElement);
     // The picture moves to its new size and place; the compare overlay and a zoomed picture are just redrawn.
-    const from = state.lbIndex >= 0 && on !== el.lb.classList.contains('info-open') && !zoom.on && !cmp.on && el.lbImg.getBoundingClientRect();
+    const from = move && state.lbIndex >= 0 && on !== el.lb.classList.contains('info-open') && !zoom.on && !cmp.on && el.lbImg.getBoundingClientRect();
     el.lb.classList.toggle('info-open', on);
     if (inside && state.lbIndex >= 0) el.lbInfo.focus({ preventScroll: true });
     el.lbInfo.setAttribute('aria-pressed', String(on));
@@ -2038,10 +2049,13 @@
     return r.width && r.bottom > 0 && r.top < innerHeight ? r : null;
   }
 
+  // A picture still on its way would be measured where it is, not where it belongs. The zoom's own transition goes on.
+  const stopMoving = () => el.lbImg.getAnimations().forEach((a) => { if (!(a instanceof CSSTransition)) a.cancel(); });
   // Moves the lightbox image between its place on the page and the stage.
   function flip(rect, back) {
+    stopMoving();
     const to = el.lbImg.getBoundingClientRect();
-    if (!rect || !to.width || reduced()) return null;
+    if (!rect || !rect.width || !to.width || reduced()) return null;
     const s = rect.width / to.width;
     const dx = rect.left + rect.width / 2 - (to.left + to.width / 2);
     const dy = rect.top + rect.height / 2 - (to.top + to.height / 2);
@@ -2103,14 +2117,14 @@
     ++lbSeq;
     if (opening) {
       // Reopened before the closing flip ended: its forwards fill would pin the image to the old tile.
-      img.getAnimations().forEach((a) => a.cancel());
+      stopMoving();
       el.lb.classList.remove('flipping');
       lbFrom = from;
       lbReturn = document.activeElement;
       el.lb.classList.remove('chrome-off');
       show(el.lb);
       // The detail panel starts open on wide screens unless the viewer closed it last time.
-      setInfo(wideScreen.matches && store.get('info', '1') === '1');
+      setInfo(wideScreen.matches && store.get('info', '1') === '1', false, false);
       setInert(true);
       document.body.style.overflow = 'hidden';
       document.documentElement.classList.add('lb-open');
@@ -2267,6 +2281,7 @@
     if (state.lbIndex < 0 || cmp.on || !img.offsetWidth) return;
     s = Math.min(MAX_ZOOM, Math.max(1, s));
     if (s < 1.02) return resetZoom();
+    stopMoving();
     const r = img.getBoundingClientRect();
     const mx = r.left + r.width / 2 - zoom.x;
     const my = r.top + r.height / 2 - zoom.y;
@@ -2958,7 +2973,8 @@
   el.lbImg.addEventListener('click', (e) => {
     if (Date.now() - lastTouch < 700) return;
     if (dragMoved) { dragMoved = false; return; }
-    toggleZoom(e.clientX, e.clientY);
+    if (sheetOpen() && !zoom.on) setInfo(false); // as with a tap
+    else toggleZoom(e.clientX, e.clientY);
   });
   let wheelTimer;
   el.lbStage.addEventListener('wheel', (e) => {
