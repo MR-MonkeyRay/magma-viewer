@@ -256,12 +256,21 @@ func writeArchiveError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) handleSaveBoard(w http.ResponseWriter, r *http.Request) {
-	var settings board.Settings
-	if !readJSON(w, r, 16<<10, &settings) {
+	var body struct {
+		board.Settings
+		MagmaID string `json:"magma_id"`
+		Format  string `json:"format"`
+	}
+	if !readJSON(w, r, 16<<10, &body) {
+		return
+	}
+	settings := body.Settings
+	var err error
+	if settings.URL, err = board.RenderURL(body.MagmaID, body.Format); err != nil {
+		writeBoardError(w, err)
 		return
 	}
 	var summary board.Summary
-	var err error
 	status := http.StatusOK
 	if r.Method == http.MethodPost {
 		summary, err = s.boards.Create(settings)

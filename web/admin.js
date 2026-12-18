@@ -487,7 +487,8 @@
     const clearButton = (name) => `<button type="button" class="icon-btn" data-clear="${name}" title="${esc(t('admin.board.clear'))}" aria-label="${esc(t('admin.board.clear'))}">${icon('i-close')}</button>`;
     container.innerHTML = `<form class="admin-form admin-fields admin-board-settings" novalidate>
       ${field(t('admin.board.name'), `<input id="board-name" name="name" required maxlength="60" autocomplete="off" aria-describedby="board-name-error"><p class="form-error" id="board-name-error" role="alert" hidden></p>`, 'board-name')}
-      ${field(t('admin.board.url'), `<input id="board-url" name="url" type="url" required placeholder="https://magma.com/…" aria-describedby="board-url-error"><p class="form-error" id="board-url-error" role="alert" hidden></p>`, 'board-url')}
+      ${field(t('admin.board.magmaId'), `<input id="board-magma_id" name="magma_id" required maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="board-magma_id-hint board-magma_id-error"><p class="admin-hint" id="board-magma_id-hint">${esc(t('admin.board.magmaIdHint'))}</p><p class="form-error" id="board-magma_id-error" role="alert" hidden></p>`, 'board-magma_id')}
+      ${field(t('admin.board.format'), seg('format', [['jpg', 'JPG'], ['png', 'PNG']], t('admin.board.format')))}
       ${field(t('admin.board.frequency'), `${seg('schedule_mode', [['global', t('admin.board.followGlobal', { schedule: overview.schedule || '—' })], ['custom', t('admin.board.custom')]], t('admin.board.frequency'))}<input name="schedule" id="board-schedule-custom" placeholder="*/10 * * * * / @every 5m" aria-label="${esc(t('schedule.plan'))}" aria-describedby="board-schedule-error"><p class="form-error" id="board-schedule-error" role="alert" hidden></p>`)}
       ${field(t('admin.board.window'), `<div class="admin-window">${['sync_from', 'sync_until'].map((name) => `<div class="admin-window-end"><label class="admin-sublabel" for="board-${name}">${esc(t(name === 'sync_from' ? 'admin.board.start' : 'admin.board.end'))}</label><div class="admin-input-clear"><input id="board-${name}" name="${name}" type="datetime-local" step="1" aria-describedby="board-window-error board-window-hint">${clearButton(name)}</div></div>`).join('')}</div><p class="admin-hint" id="board-window-hint" aria-live="polite"></p><p class="form-error" id="board-window-error" role="alert" hidden></p>`)}
       ${field(t('admin.board.visible'), `<div class="admin-inline"><input id="board-visible" name="visible" type="checkbox" aria-describedby="board-visible-hint"><p class="admin-hint" id="board-visible-hint">${esc(t('admin.board.hiddenHint'))}</p></div>`, 'board-visible')}
@@ -497,9 +498,9 @@
     const form = $('form', container), f = form.elements, save = $('[type=submit]', form);
     let saving = false;
     let savedWindow;
-    const snapshot = () => JSON.stringify([f.name.value, f.url.value, f.schedule_mode.value, f.schedule.value, f.sync_from.value, f.sync_until.value, f.visible.checked, f.sort.value]);
+    const snapshot = () => JSON.stringify([f.name.value, f.magma_id.value, f.format.value, f.schedule_mode.value, f.schedule.value, f.sync_from.value, f.sync_until.value, f.visible.checked, f.sort.value]);
     function assign(value) {
-      f.name.value = value?.name || ''; f.url.value = value?.url || '';
+      f.name.value = value?.name || ''; f.magma_id.value = value?.magma_id || ''; f.format.value = value?.format || 'jpg';
       f.schedule_mode.value = value?.schedule ? 'custom' : 'global'; f.schedule.value = value?.schedule || '';
       f.sync_from.value = localDate(value?.sync_from); f.sync_until.value = localDate(value?.sync_until);
       savedWindow = Object.fromEntries(['sync_from', 'sync_until'].map((key) => [key, { local: f[key].value, original: value?.[key] }]));
@@ -541,16 +542,15 @@
       event.preventDefault();
       if (save.disabled) return;
       clearErrors();
-      const name = f.name.value.trim(), url = f.url.value.trim();
+      const name = f.name.value.trim(), magmaId = f.magma_id.value.trim();
       if (!name || [...name].length > 60) return fieldError('name', t(!name ? 'err.name_required' : 'err.name_too_long'));
-      try { const parsed = new URL(url); if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) throw new Error(); }
-      catch { return fieldError('url', t('err.invalid_url')); }
+      if (!/^[\w-]{1,64}$/.test(magmaId)) return fieldError('magma_id', t('err.invalid_magma_id'));
       if (f.schedule_mode.value === 'custom' && !f.schedule.value.trim()) return fieldError('schedule', t('err.invalid_schedule'));
       const from = windowValue('sync_from'), until = windowValue('sync_until');
       if (f.sync_from.validity.badInput || f.sync_until.validity.badInput || (from && until && new Date(from) >= new Date(until))) return fieldError('window', t('err.invalid_window'));
       const sort = Number(f.sort.value);
       if (!f.sort.value || !Number.isInteger(sort) || sort < -100000 || sort > 100000) return fieldError('sort', t('err.invalid_sort'));
-      const payload = { name, url, schedule: f.schedule_mode.value === 'custom' ? f.schedule.value.trim() : '', sync_from: from, sync_until: until, hidden: !f.visible.checked, sort };
+      const payload = { name, magma_id: magmaId, format: f.format.value, schedule: f.schedule_mode.value === 'custom' ? f.schedule.value.trim() : '', sync_from: from, sync_until: until, hidden: !f.visible.checked, sort };
       saving = true; busy(save, true);
       const controls = [...form.elements]; controls.forEach((input) => { input.disabled = true; });
       try {
@@ -561,7 +561,7 @@
         await onSaved(result, isNew);
       } catch (error) {
         if (context.isCurrent()) {
-          const field = ({ name_required: 'name', name_too_long: 'name', invalid_url: 'url', invalid_schedule: 'schedule', invalid_window: 'window', invalid_sort: 'sort' })[error.code] || 'save';
+          const field = ({ name_required: 'name', name_too_long: 'name', invalid_magma_id: 'magma_id', invalid_schedule: 'schedule', invalid_window: 'window', invalid_sort: 'sort' })[error.code] || 'save';
           // Restore controls before focusing the rejected field.
           controls.forEach((input) => { input.disabled = false; });
           fieldError(field, error.message);
