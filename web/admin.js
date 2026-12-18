@@ -176,6 +176,7 @@
     const data = context.overview || await getOverview(context.fresh);
     if (!context.isCurrent()) return;
     const boards = data.boards || [];
+    if (!context.actions.firstChild) context.actions.innerHTML = `<a class="btn ghost" href="#boards/new">${icon('i-plus')}<span>${esc(t('admin.board.new'))}</span></a>`;
     const cards = [
       ['admin.activeBoards', fmtNum(boards.filter((b) => b.lifecycle === 'active').length)],
       ['admin.images', fmtNum(boards.reduce((n, b) => n + b.count, 0))],
@@ -497,15 +498,19 @@
   }
   function renderBoardSettings(container, board, overview, context, onSaved) {
     const isNew = !board;
+    // The less common settings are folded away unless this board uses one of them.
+    const custom = !isNew && (board.schedule || validTime(board.sync_from) || validTime(board.sync_until) || board.hidden || board.sort);
     const clearButton = (name) => `<button type="button" class="icon-btn" data-clear="${name}" title="${esc(t('admin.board.clear'))}" aria-label="${esc(t('admin.board.clear'))}">${icon('i-close')}</button>`;
     container.innerHTML = `<form class="admin-form admin-fields admin-board-settings" novalidate>
       ${field(t('admin.board.name'), `<input id="board-name" name="name" required maxlength="60" autocomplete="off" aria-describedby="board-name-error"><p class="form-error" id="board-name-error" role="alert" hidden></p>`, 'board-name')}
       ${field(t('admin.board.magmaId'), `<input id="board-magma_id" name="magma_id" required maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="board-magma_id-hint board-magma_id-error"><p class="admin-hint" id="board-magma_id-hint">${esc(t('admin.board.magmaIdHint'))}</p><p class="form-error" id="board-magma_id-error" role="alert" hidden></p>`, 'board-magma_id')}
       ${field(t('admin.board.format'), seg('format', [['jpg', 'JPG'], ['png', 'PNG']], t('admin.board.format')))}
+      <details class="admin-more"${custom ? ' open' : ''}><summary>${icon('i-right')}<span>${esc(t('admin.board.more'))}</span><small>${esc(t('admin.board.moreHint'))}</small></summary>
       ${field(t('admin.board.frequency'), `${seg('schedule_mode', [['global', t('admin.board.followGlobal', { schedule: overview.schedule || '—' })], ['custom', t('admin.board.custom')]], t('admin.board.frequency'))}<input name="schedule" id="board-schedule-custom" placeholder="*/10 * * * * / @every 5m" aria-label="${esc(t('schedule.plan'))}" aria-describedby="board-schedule-error"><p class="form-error" id="board-schedule-error" role="alert" hidden></p>`)}
       ${field(t('admin.board.window'), `<div class="admin-window">${['sync_from', 'sync_until'].map((name) => `<div class="admin-window-end"><label class="admin-sublabel" for="board-${name}">${esc(t(name === 'sync_from' ? 'admin.board.start' : 'admin.board.end'))}</label><div class="admin-input-clear"><input id="board-${name}" name="${name}" type="datetime-local" step="1" aria-describedby="board-window-error board-window-hint">${clearButton(name)}</div></div>`).join('')}</div><p class="admin-hint" id="board-window-hint" aria-live="polite"></p><p class="form-error" id="board-window-error" role="alert" hidden></p>`)}
       ${field(t('admin.board.visible'), `<div class="admin-inline"><input id="board-visible" name="visible" type="checkbox" aria-describedby="board-visible-hint"><p class="admin-hint" id="board-visible-hint">${esc(t('admin.board.hiddenHint'))}</p></div>`, 'board-visible')}
       ${field(t('admin.board.sort'), `<div class="admin-inline"><input id="board-sort" name="sort" type="number" min="-100000" max="100000" step="1" required aria-describedby="board-sort-hint board-sort-error"><p class="admin-hint" id="board-sort-hint">${esc(t('admin.board.sortHint'))}</p></div><p class="form-error" id="board-sort-error" role="alert" hidden></p>`, 'board-sort')}
+      </details>
       <div class="admin-form-foot"><p class="form-error" id="board-save-error" role="alert" hidden></p><button type="submit" class="btn primary"><span class="spinner" aria-hidden="true"></span>${icon(isNew ? 'i-plus' : 'i-check')}<span>${esc(t(isNew ? 'admin.board.create' : 'admin.board.save'))}</span></button></div>
     </form>`;
     const form = $('form', container), f = form.elements, save = $('[type=submit]', form);
@@ -530,6 +535,8 @@
     function fieldError(field, message) {
       const node = $(`#board-${field}-error`, form);
       node.textContent = message; node.hidden = !message;
+      const fold = node.closest('details');
+      if (fold) fold.open = true;
       const input = field === 'window' ? f.sync_from : f[field];
       if (field === 'schedule') { f.schedule_mode.value = 'custom'; update(); }
       if (input) { input.setAttribute('aria-invalid', 'true'); input.focus(); }
@@ -587,7 +594,7 @@
     update();
     return { dirty: () => saving || dirty() };
   }
-  function renderBoardCookie(container, board, context) {
+  function renderBoardCookie(container, board, context, onSaved) {
     let cookie = board.cookie || {}, token = board.token, saving = false;
     container.innerHTML = `<section class="admin-panel admin-board-cookie"><h2>${esc(t('admin.cookie'))}</h2><form class="admin-form admin-fields" novalidate>
       ${field(t('admin.board.cookieMode'), `${seg('cookie_mode', [['shared', t('admin.board.cookieShared')], ['override', t('admin.board.cookieOverride')]], t('admin.board.cookieMode'))}<dl class="stats" id="board-cookie-state"></dl>`)}
@@ -612,6 +619,7 @@
         const data = await api(path, remove ? { method: 'DELETE' } : json('PUT', { cookie: input.value.trim() }));
         if (!context.isCurrent()) return;
         cookie = data; token = data.token; input.value = ''; mode.value = cookie.source === 'board' ? 'override' : 'shared'; paint();
+        onSaved(data);
         toast(t(remove ? 'admin.board.cookieCleared' : 'cookie.saved'), 'ok');
       } catch (err) { if (context.isCurrent()) { showCookieError(err.message); mode.value = cookie.source === 'board' ? 'override' : 'shared'; paint(); } }
       finally { saving = false; [...form.elements].forEach((node) => { node.disabled = false; }); updateSave(); }
@@ -668,13 +676,34 @@
       const header = el('header', { className: 'admin-board-header' });
       const tabs = el('nav', { className: 'admin-board-tabs', 'aria-label': t('admin.board.tabs') });
       const content = el('div');
-      detail.append(header, tabs, content);
+      const guide = el('div', { className: 'admin-guide', role: 'status', hidden: true });
+      detail.append(header, guide, tabs, content);
       const tab = route.tab || 'settings';
       tabs.innerHTML = ['settings', 'history', 'data'].map((key) => `<a href="${boardURL(board.id, key)}" ${key === tab ? 'aria-current="page"' : ''}>${esc(t(`admin.board.${key}`))}</a>`).join('');
-      let headerBusy = false, headerSignature = '', reloadHistory = null;
+      let headerBusy = false, headerSignature = '', guideSignature = '', guideError = '', reloadHistory = null;
       const dataStats = () => stat('admin.images', fmtNum(board.count)) + stat('admin.originalBytes', bytes(board.bytes)) + stat('admin.latest', dateTime(board.latest)) + stat('admin.board.createdAt', dateTime(board.created)) + stat('admin.board.id', board.id);
       const locked = () => !!overview.maintenance || [...items, ...others].some((item) => operationRunning(item.operation));
+      // A new board is paused and empty: try one fetch first, then let the schedule take over.
+      function paintGuide() {
+        const { cookie, token } = board;
+        const ready = !!cookie && cookie.source !== 'none' && !(token && validTime(token.expires) && new Date(token.expires) <= new Date());
+        const step = !board.count ? (ready ? 'first' : 'noCookie') : board.count === 1 && board.paused ? 'saved' : '';
+        const signature = JSON.stringify([step, headerBusy, guideError]);
+        if (signature === guideSignature) return;
+        guideSignature = signature;
+        const focused = guide.contains(document.activeElement);
+        guide.hidden = !step;
+        if (!step) { guide.innerHTML = ''; if (focused) $('[aria-current]', tabs)?.focus({ preventScroll: true }); return; }
+        const kind = step === 'saved' ? 'schedule' : 'fetch';
+        // Not disabled while it works, which would drop the keyboard focus; headerAction ignores a second press.
+        const action = step === 'noCookie' ? `<a class="btn primary" href="#cookie"><span>${esc(t('admin.guide.cookie'))}</span></a>`
+          : `<button type="button" class="btn primary${headerBusy === kind ? ' loading' : ''}" aria-busy="${headerBusy === kind}"><span class="spinner" aria-hidden="true"></span>${icon(kind === 'fetch' ? 'i-refresh' : 'i-check')}<span>${esc(t(kind === 'fetch' ? 'admin.guide.fetch' : 'admin.guide.auto'))}</span></button>`;
+        guide.innerHTML = `<div><p>${esc(t(`admin.guide.${step}`))}</p>${guideError && step !== 'saved' ? `<p class="form-error">${esc(guideError)}</p>` : ''}</div>${action}`;
+        $('button', guide)?.addEventListener('click', () => headerAction(kind));
+        if (focused) $('.btn', guide).focus({ preventScroll: true });
+      }
       function paintHeader() {
+        paintGuide();
         const signature = JSON.stringify([board.name, board.state, board.paused, headerBusy]);
         if (signature === headerSignature) return;
         headerSignature = signature;
@@ -704,7 +733,8 @@
           if (kind === 'schedule') { board = { ...board, ...result.board }; toast(t(board.paused ? 'schedule.pausedToast' : 'schedule.resumedToast'), 'ok'); }
           else {
             const fetch = result.fetch || {};
-            toast(fetch.result === 'saved' ? t('fetch.saved') : fetch.result === 'unchanged' ? t('fetch.unchanged') : t('fetch.failed', { msg: fetch.message || t(`fail.${fetch.code || 'other'}`) }), fetch.result === 'error' ? 'error' : 'ok');
+            guideError = ['saved', 'unchanged'].includes(fetch.result) ? '' : t('fetch.failed', { msg: fetch.message || t(`fail.${fetch.code || 'other'}`) });
+            toast(guideError || t(`fetch.${fetch.result}`), fetch.result === 'error' ? 'error' : 'ok');
           }
           await refresh();
           if (kind === 'fetch' && reloadHistory) await reloadHistory();
@@ -715,7 +745,7 @@
       if (tab === 'settings') {
         const settings = el('div'), cookies = el('div'); content.append(settings, cookies);
         const editor = renderBoardSettings(settings, board, overview, context, async (result) => { board = { ...board, ...result }; paintHeader(); await refresh(); });
-        const cookieEditor = renderBoardCookie(cookies, board, context);
+        const cookieEditor = renderBoardCookie(cookies, board, context, (data) => { board = { ...board, cookie: data, token: data.token }; guideError = ''; paintGuide(); });
         setUnsavedGuard(() => editor.dirty() || cookieEditor.dirty());
       } else if (tab === 'history') {
         let request = 0;

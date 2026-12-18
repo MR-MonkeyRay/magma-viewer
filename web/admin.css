@@ -205,6 +205,15 @@ a.admin-board-item[aria-current="page"] { border-color: var(--outline); backgrou
 .admin-board-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .admin-auto { display: inline-flex; align-items: center; gap: 8px; padding: 0 4px; color: var(--graphite); font-size: var(--fs-sm); font-weight: 600; }
 .admin-board-actions .icon-btn { width: 40px; height: 40px; display: grid; place-items: center; }
+/* What to do next with a board that has no pictures yet. */
+.admin-guide {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 14px; padding: 12px 14px;
+  border: 2px dashed var(--pigment); border-radius: var(--r-md); background: var(--pigment-soft); overflow-wrap: anywhere; animation: fade-up .3s var(--ease);
+}
+.admin-guide > div { flex: 1 1 200px; min-width: 0; }
+.admin-guide p { margin: 0; font-weight: 600; }
+.admin-guide .form-error { margin-top: 4px; font-size: var(--fs-xs); font-weight: 400; }
+.admin-guide .btn { margin-left: auto; }
 .admin-board-tabs { display: flex; gap: 4px; margin: 0; border-bottom: 1px solid var(--rule); overflow-x: auto; }
 .admin-board-tabs a { position: relative; flex: none; padding: 10px 12px; color: var(--graphite); font-weight: 600; text-decoration: none; white-space: nowrap; transition: color .2s; }
 .admin-board-tabs a::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--pigment); transform: scaleX(0); transition: transform .25s var(--spring); }
@@ -239,6 +248,13 @@ a.admin-board-item[aria-current="page"] { border-color: var(--outline); backgrou
 .admin-seg input:focus-visible + span { outline: 2px solid var(--pigment); outline-offset: 1px; }
 .admin-seg input:disabled + span { opacity: .5; cursor: not-allowed; }
 .admin-field .stats { margin-top: 4px; }
+.admin-more { border-top: 1px solid var(--rule); }
+.admin-more summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 14px 0; color: var(--graphite); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; list-style: none; user-select: none; }
+.admin-more summary::-webkit-details-marker { display: none; }
+.admin-more summary svg { width: 16px; height: 16px; transition: transform .2s var(--ease); }
+.admin-more summary small { color: var(--faint); font-size: var(--fs-xs); font-weight: 400; }
+.admin-more summary:hover { color: var(--ink); }
+.admin-more[open] summary svg { transform: rotate(90deg); }
 
 /* System: notify and schedule side by side, storage across both. */
 .admin-code { max-width: 100%; padding: 8px 12px; border-radius: var(--r-sm); background: var(--well); font: 600 var(--fs-sm) var(--mono); overflow-wrap: anywhere; }
@@ -281,6 +297,10 @@ a.admin-board-item[aria-current="page"] { border-color: var(--outline); backgrou
 @media (max-width: 420px) {
   .admin-board-actions { width: 100%; gap: 6px; }
   .admin-board-actions > .admin-auto { margin-right: auto; padding: 0; }
+  /* The gallery link has no room beside the other two; it goes to the end of the title. */
+  .admin-board-header { position: relative; }
+  .admin-board-title { padding-right: 44px; }
+  .admin-board-actions > .icon-btn { position: absolute; top: -6px; right: 0; }
   .admin-archive-actions { width: 100%; }
   .admin-archive-actions .btn { flex: 1; }
 }
