@@ -510,6 +510,9 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
 .now.past .now-badge::before { -webkit-mask: none; mask: none; background: var(--star) center / contain no-repeat; width: 13px; height: 13px; animation: none; }
 @keyframes blink { 50% { opacity: .35; } }
 .now-date { margin: 0 0 -14px; color: var(--graphite); font-size: var(--fs-sm); }
+/* The same day in the state row, where narrower cards leave out the line above. */
+.now-day { display: none; }
+.now-day::after { content: "·"; margin-left: 6px; color: var(--faint); }
 .now-clock { display: block; font: 600 40px/1.15 var(--display); color: var(--pigment); }
 .now-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin: 0; padding: 14px 0; border-block: 2px dashed var(--line); }
 .now-facts dt { color: var(--faint); font-size: var(--fs-xs); }
@@ -946,7 +949,7 @@ a.linkish { text-decoration: none; }
 .lb-spinner { position: absolute; width: 32px; height: 32px; border-width: 3px; color: #fff; opacity: .7; }
 .lb-stage.loading .lb-spinner { display: block; }
 .lb-nav {
-  display: grid; place-items: center; align-self: center; justify-self: center; grid-row: 2;
+  display: grid; place-items: center; align-self: center; justify-self: center; grid-row: 2 / 3; /* the end line too: positioned absolutely it would reach the bottom */
   width: 46px; height: 46px; padding: 0; border: 0; border-radius: 50%;
   background: rgba(255, 145, 182, 0.12); color: #fff; border: 2px solid rgba(255, 145, 182, 0.35); cursor: pointer;
   transition: background-color .15s, transform .2s var(--spring), opacity .2s;
@@ -1015,6 +1018,8 @@ a.linkish { text-decoration: none; }
 .lbp-date { color: #d9b8c9; font-size: var(--fs-xs); }
 .lbp-time { font: 600 36px/1.15 var(--display); color: #ff91b6; }
 .lbp-ago { color: #f4cc69; font-size: var(--fs-xs); font-weight: 700; }
+/* Only the sheet on narrow screens has its own button and the facts on one line. */
+.lbp-close, .lbp-line { display: none; }
 .lbp-dl { display: flex; }
 .lbp-dl > .btn { flex: 1; height: 44px; border-radius: 999px 0 0 999px; }
 .lbp-dl .lb-menu-wrap { display: flex; }
@@ -1238,6 +1243,7 @@ a.linkish { text-decoration: none; }
   .now-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "state facts actions" "clock facts actions" "task task task" "warn warn warn"; align-items: center; gap: 4px 24px; padding: 14px 18px; }
   .now-state { grid-area: state; }
   .now-date { display: none; }
+  .now-day { display: inline; margin-right: -4px; white-space: nowrap; }
   .now-clock { grid-area: clock; }
   .now-facts { grid-area: facts; grid-template-columns: repeat(4, auto); justify-content: start; padding: 0 0 0 24px; border-block: 0; border-left: 2px dashed var(--line); }
   .now-actions { grid-area: actions; }
@@ -1249,22 +1255,37 @@ a.linkish { text-decoration: none; }
   .now-card { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "state actions" "clock actions" "facts facts" "task task" "warn warn"; }
   .now-facts { grid-template-columns: repeat(2, auto); padding: 10px 0 0; margin-top: 6px; border-left: 0; border-top: 2px dashed var(--line); gap: 8px 24px; }
   .now-actions { justify-self: end; }
+  /* An earlier picture needs room for the way back; its day and time are there already. */
+  .now-state > * { white-space: nowrap; }
+  .now.past .now-ago, .now.past .now-day::after { display: none; }
 }
 @media (max-width: 760px) {
   .sep { display: none; }
 }
-/* Below 900px a 360px side panel would squeeze the picture, so it becomes a bottom sheet over it. */
+/* Below 900px a 360px side panel would squeeze the picture, so it becomes a sheet in a row of its own: the picture
+   shrinks to stay whole above it, and whatever does not fit in the sheet scrolls. */
 @media (max-width: 900px) {
-  .lightbox.info-open { grid-template-columns: 72px minmax(0, 1fr) 72px 0; }
+  .lightbox.info-open { grid-template-columns: 72px minmax(0, 1fr) 72px 0; grid-template-rows: auto minmax(0, 1fr) auto fit-content(46%); }
+  .lightbox.info-open .lb-foot { padding-bottom: 8px; }
   .lb-panel {
-    /* auto placement, so the containing block is the lightbox rather than the zero-width panel column */
-    grid-column: auto; grid-row: auto;
-    position: absolute; left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); z-index: 3;
-    max-width: 560px; max-height: 62vh; margin: 0 auto; background: rgba(45, 28, 41, 0.9);
+    grid-column: 1 / -1; grid-row: 4; justify-self: center; width: calc(100% - 16px); max-width: 560px;
+    margin: 0 0 max(8px, env(safe-area-inset-bottom)); padding: 14px 16px; gap: 14px; background: rgba(45, 28, 41, 0.9);
   }
+  .lb-panel > * { flex: none; }
+  .lbp-head { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding-right: 84px; }
+  .lbp-close {
+    position: absolute; top: -6px; right: -8px; display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 10px;
+    border: 0; border-radius: 999px; background: none; color: #f3d5e2; font: 600 var(--fs-sm) var(--font); cursor: pointer;
+  }
+  .lbp-close:hover { background: rgba(255, 145, 182, 0.18); }
+  .lbp-close svg { width: 16px; height: 16px; }
+  .lbp-line { display: block; margin: 0; font-size: var(--fs-sm); font-weight: 600; }
+  .lbp-grid .in-line { display: none; }
+  .lbp-grid { order: 1; }
+  .lbp-grid ~ .lbp-block:last-child { order: 2; }
   .lightbox.info-open .lb-panel { animation: sheet-in .35s var(--ease); }
   @keyframes sheet-in { from { opacity: 0; transform: translateY(24px); } }
-  .lbp-time { font-size: var(--fs-2xl); }
+  .lbp-time { font-size: var(--fs-lg); }
 }
 @media (max-width: 640px) {
   /* Too many reel controls for one row: the position gets a line of its own above them. */
@@ -1288,9 +1309,14 @@ a.linkish { text-decoration: none; }
   .now-card { padding: 12px 14px; column-gap: 12px; grid-template-areas: "state more" "clock actions" "facts facts" "task task" "warn warn"; }
   /* Phones show the time and the actions; the facts and the fetch state open on request. */
   .now-card .now-more { display: inline-flex; grid-area: more; justify-self: end; }
+  /* The way back takes its place; kept in the row, so the card is as tall as before while the reel plays. */
+  .now.past .now-state { grid-column: 1 / -1; }
+  .now.past .now-more { visibility: hidden; }
   .now-card:not(.expanded) .now-facts, .now-card:not(.expanded) .now-task { display: none; }
-  .now-clock { font-size: 28px; }
-  .now-actions .btn { height: 36px; padding: 0 10px; }
+  .now-clock { justify-self: start; font-size: 28px; }
+  .now-actions { grid-column: 1 / -1; } /* beside the clock, whatever the width of the row above */
+  .now-actions .btn { flex: 0 1 auto; height: 36px; padding: 0 10px; }
+  .now-actions .btn.primary { padding: 0 14px; }
   .now-actions .btn svg { display: none; }
   .now-task { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
   .now-task dd { text-align: right; margin-right: 0; }

@@ -42,7 +42,7 @@
     bar: $('#bar'), main: $('#main'), toTop: $('#to-top'),
     boardSwitch: $('#board-switch'), boardMenu: $('#board-menu'), currentBoard: $('#current-board'),
     history: $('#history'), historyBar: $('#history-bar'), gallery: $('#gallery'), summary: $('#summary'), empty: $('#empty'), pager: $('#pager'),
-    now: $('#now'), nowImg: $('#now-img'), nowTime: $('#now-time'), nowAgo: $('#now-ago'), nowDate: $('#now-date'), nowFacts: $('#now-facts'), nowDl: $('#now-dl'),
+    now: $('#now'), nowImg: $('#now-img'), nowTime: $('#now-time'), nowAgo: $('#now-ago'), nowDate: $('#now-date'), nowDay: $('#now-day'), nowFacts: $('#now-facts'), nowDl: $('#now-dl'),
     nowBadge: $('#now-badge'), nowView: $('#now-view'), nowPrev: $('#now-prev'), nowNext: $('#now-next'), nowBack: $('#now-back'), reel: $('#reel'), reelTrack: $('#reel-track'),
     reelHeat: $('#reel-heat'), reelFill: $('#reel-fill'), reelHead: $('#reel-head'), reelTip: $('#reel-tip'), reelPlay: $('#reel-play'),
     reelPos: $('#reel-pos'), reelSpeed: $('#reel-speed'), reelQuality: $('#reel-quality'), reelLoop: $('#reel-loop'), reelTimed: $('#reel-timed'),
@@ -54,7 +54,7 @@
     lbCount: $('#lb-count'), lbPrev: $('#lb-prev'), lbNext: $('#lb-next'), lbDownload: $('#lb-download'),
     lbSelect: $('#lb-select'), lbZoom: $('#lb-zoom'), lbLink: $('#lb-link'), lbMenu: $('#lb-menu'), lbInfo: $('#lb-info'),
     lbpDate: $('#lbp-date'), lbpTime: $('#lbp-time'), lbpAgo: $('#lbp-ago'), lbpDownload: $('#lbp-download'),
-    lbpSize: $('#lbp-size'), lbpSizeMenu: $('#lbp-size-menu'), lbpGrid: $('#lbp-grid'), lbpName: $('#lbp-name'), lbpZone: $('#lbp-zone'),
+    lbpSize: $('#lbp-size'), lbpSizeMenu: $('#lbp-size-menu'), lbpGrid: $('#lbp-grid'), lbpLine: $('#lbp-line'), lbpName: $('#lbp-name'), lbpZone: $('#lbp-zone'),
     loginDialog: $('#login-dialog'), loginForm: $('#login-form'), loginError: $('#login-error'), loginSubmit: $('#login-submit'),
     lbCompare: $('#lb-compare'), cmp: $('#lb-cmp'), cmpOld: $('#cmp-old'), cmpDiff: $('#cmp-diff'), cmpLine: $('#cmp-line'),
     cmpBar: $('#lb-cmpbar'), cmpNote: $('#cmp-note'), selCompare: $('#sel-compare'), selVideo: $('#sel-video'), reelVideo: $('#reel-video'),
@@ -77,11 +77,14 @@
   const fmtStamp = (d) => (sameDay(d, new Date()) ? fmtHM(d) : `${d.getMonth() + 1}/${d.getDate()} ${fmtHM(d)}`);
   // Tile labels drop the date when it is today; the date header or tooltip has the full time.
   const fmtTile = (d) => (state.group ? fmtHM(d) : fmtStamp(d));
-  function fmtDay(d) {
+  // Today or yesterday by name, '' for any other day.
+  function dayName(d) {
     const today = new Date();
     const yest = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-    const label = sameDay(d, today) ? t('day.today') : sameDay(d, yest) ? t('day.yesterday') : d.toLocaleDateString(i18n.locale, { weekday: 'short' });
-    return t('day.full', { date: fmtMonthDay(d), label });
+    return sameDay(d, today) ? t('day.today') : sameDay(d, yest) ? t('day.yesterday') : '';
+  }
+  function fmtDay(d) {
+    return t('day.full', { date: fmtMonthDay(d), label: dayName(d) || d.toLocaleDateString(i18n.locale, { weekday: 'short' }) });
   }
   // The year shows only when it is not this year.
   function fmtMonthDay(d) {
@@ -169,7 +172,7 @@
     el.boardSwitch.title = board ? t('board.switch', { name: board.name }) : '';
     el.boardSwitch.setAttribute('aria-label', el.boardSwitch.title);
     el.currentBoard.textContent = board ? board.name : '';
-    el.currentBoard.hidden = !board;
+    el.currentBoard.hidden = !board || !el.boardSwitch.hidden; // the switch already names it
     document.title = board ? `${board.name} · ${t('app.title')}` : t('app.title');
     // Without a board there is nothing to archive; an href of "#" plus the download attribute would save the page itself.
     const all = $('#download-all');
@@ -310,6 +313,13 @@
     const set = (n, v) => { if (n.textContent !== v) n.textContent = v; };
     document.querySelectorAll('[data-ago]').forEach((n) => set(n, fmtAgo(new Date(n.dataset.ago), n.dataset.saved === '1')));
     document.querySelectorAll('[data-until]').forEach((n) => set(n, fmtUntil(new Date(n.dataset.until))));
+    if (!el.now.hidden && el.nowTime.dateTime) renderNowDay(new Date(el.nowTime.dateTime));
+  }
+  // The day of the picture in the hero; the short form stands in the state row where the card has no room for a line.
+  function renderNowDay(d) {
+    const set = (n, v) => { if (n.textContent !== v) n.textContent = v; };
+    set(el.nowDate, fmtDay(d));
+    set(el.nowDay, dayName(d) || fmtMonthDay(d));
   }
 
   // ---------- motion helpers ----------
@@ -868,7 +878,7 @@
     el.now.classList.toggle('past', !live);
     el.nowBadge.textContent = live ? t('now.latest') : t('now.past');
     el.nowBack.hidden = live;
-    el.nowDate.textContent = fmtDay(d);
+    renderNowDay(d);
     el.nowTime.dateTime = shown.time;
     el.nowTime.title = fmtFull(d);
     el.nowTime.textContent = fmtHM(d);
@@ -1816,11 +1826,13 @@
     const prior = el.lb.classList.contains('info-open') ? olderItem(i) : undefined;
     const older = prior && prior.time;
     const gap = older ? (new Date(it.time) - new Date(older)) / 1000 : 0;
+    // The sheet on narrow screens has the marked ones on one line instead.
+    el.lbpLine.textContent = [it.w && `${it.w}×${it.h}`, fmtSize(it.size), it.w && ratioOf(it.w, it.h)].filter(Boolean).join(' · ');
     el.lbpGrid.innerHTML = [
-      [t('lbp.dims'), it.w ? `${it.w} × ${it.h}` : t('lbp.unknown')], [t('lbp.size'), fmtSize(it.size)], [t('lbp.format'), extOf(it.name) || '—'],
-      [t('lbp.ratio'), it.w ? ratioOf(it.w, it.h) : '—'], [t('lbp.gap'), prior === undefined ? '…' : gap > 0 ? fmtGap(gap) : '—'],
+      [t('lbp.dims'), it.w ? `${it.w} × ${it.h}` : t('lbp.unknown'), true], [t('lbp.size'), fmtSize(it.size), true], [t('lbp.format'), extOf(it.name) || '—'],
+      [t('lbp.ratio'), it.w ? ratioOf(it.w, it.h) : '—', true], [t('lbp.gap'), prior === undefined ? '…' : gap > 0 ? fmtGap(gap) : '—'],
       [t('lbp.position'), el.lbCount.textContent],
-    ].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
+    ].map(([k, v, inLine]) => `<div${inLine ? ' class="in-line"' : ''}><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
   }
 
   // The picture before the oldest one on a page sits on the neighbouring page: it is looked up by name, as when
@@ -1994,12 +2006,15 @@
 
   const wideScreen = window.matchMedia('(min-width: 1100px)');
   const narrow = window.matchMedia('(max-width: 640px)');
-  const sheet = window.matchMedia('(max-width: 900px)'); // the detail panel covers the picture as a bottom sheet
+  const sheet = window.matchMedia('(max-width: 900px)'); // the detail panel is a sheet under the picture
   narrow.addEventListener('change', () => { if (state.lbIndex >= 0) updateLightboxMeta(); });
   sheet.addEventListener('change', () => { if (sheet.matches && state.lbIndex >= 0) setInfo(false); });
+  const sheetOpen = () => sheet.matches && el.lb.classList.contains('info-open');
   function setInfo(on, save) {
     closeMenu();
     const inside = !on && $('#lb-panel').contains(document.activeElement);
+    // The picture moves to its new size and place; the compare overlay and a zoomed picture are just redrawn.
+    const from = state.lbIndex >= 0 && on !== el.lb.classList.contains('info-open') && !zoom.on && !cmp.on && el.lbImg.getBoundingClientRect();
     el.lb.classList.toggle('info-open', on);
     if (inside && state.lbIndex >= 0) el.lbInfo.focus({ preventScroll: true });
     el.lbInfo.setAttribute('aria-pressed', String(on));
@@ -2008,6 +2023,7 @@
     if (on) renderGrid(state.lbIndex);
     fitImage();
     if (zoom.on) { clampPan(); applyZoom(); }
+    if (from) flip(from);
   }
 
   function imgFor(i) {
@@ -2924,13 +2940,14 @@
     if (chip && await copyLink(chip.dataset.fmt, chip.textContent)) replay(chip, 'done');
   });
   el.lbInfo.addEventListener('click', () => setInfo(!el.lb.classList.contains('info-open'), true));
+  $('#lbp-close').addEventListener('click', () => setInfo(false));
   document.addEventListener('pointerdown', (e) => {
     if (menuBtn && !menuBtn.parentElement.contains(e.target) && !e.target.closest('#tour')) closeMenu();
   });
   el.lb.addEventListener('click', (e) => {
     if (zoom.on || !(e.target === el.lb || e.target === el.lbStage || e.target.classList.contains('lb-foot'))) return;
-    // A detail sheet covering the picture is put away first, as with Esc.
-    if (sheet.matches && el.lb.classList.contains('info-open')) setInfo(false);
+    // An open detail sheet is put away first, as with Esc.
+    if (sheetOpen()) setInfo(false);
     else closeLightbox();
   });
 
@@ -3034,7 +3051,8 @@
         toggleZoom(x, y);
       } else {
         lastTap = now;
-        if (onImg) tapTimer = setTimeout(() => el.lb.classList.toggle('chrome-off'), 300);
+        // With the detail sheet open a tap gives the picture its space back; otherwise it hides the controls.
+        if (onImg) tapTimer = setTimeout(() => { if (sheetOpen()) setInfo(false); else el.lb.classList.toggle('chrome-off'); }, 300);
       }
       return;
     }
@@ -3159,10 +3177,10 @@
     const k = e.key.toLowerCase();
     // Zoomed so little that the picture still fits across, left and right go on changing pictures.
     if (pan && zoom.on && (!pan[0] || panRoom()[0] > 0)) panBy(...pan);
-    // Esc undoes one layer at a time: the zoom, then a detail sheet covering the picture, then the lightbox.
+    // Esc undoes one layer at a time: the zoom, then the detail sheet, then the lightbox.
     else if (e.key === 'Escape') {
       if (zoom.on) resetZoom();
-      else if (sheet.matches && el.lb.classList.contains('info-open')) setInfo(false);
+      else if (sheetOpen()) setInfo(false);
       else closeLightbox();
     }
     else if (e.key === 'ArrowLeft') step(-1);
