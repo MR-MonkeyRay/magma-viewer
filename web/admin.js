@@ -74,11 +74,15 @@
     let res;
     const writes = !!options.method && options.method !== 'GET';
     if (writes) overviewCache = null;
-    try { res = await fetch(path, { credentials: 'same-origin', ...options }); }
+    // A read left hanging by a lost connection ends with the usual retry message instead of loading forever.
+    const signal = !writes && AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined;
+    try { res = await fetch(path, { credentials: 'same-origin', signal, ...options }); }
     catch (error) { throw new Error(t('admin.loadFailed')); }
     // Drop again after the write lands, in case a read started meanwhile cached the old state.
     finally { if (writes) overviewCache = null; }
-    const body = await res.json().catch(() => ({}));
+    let body = {};
+    try { body = await res.json(); }
+    catch (error) { if (res.ok) throw new Error(t('admin.loadFailed')); } // cut off on the way: not an empty answer
     if (!res.ok) {
       const code = body.code || body.error?.code;
       const key = `err.${code}`;
