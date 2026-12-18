@@ -253,7 +253,11 @@
       'reel.qPreview': '高清',
       'reel.qOriginal': '原图',
       'reel.loop': '循环回放',
+      'reel.loopOn': '循环回放已开启，播完从头播～',
+      'reel.loopOff': '循环回放已关闭，播完就停～',
       'reel.timed': '按真实时间间隔回放',
+      'reel.timedOn': '已改为按真实时间间隔回放～',
+      'reel.timedOff': '已改为每张停留相同，匀速回放～',
 
       // ---- compare & video ----
       'lb.compare': '与上一张对比',
@@ -841,7 +845,11 @@
       'reel.qPreview': 'HD',
       'reel.qOriginal': 'Original',
       'reel.loop': 'Loop playback',
+      'reel.loopOn': 'Loop playback on, restarts at end~',
+      'reel.loopOff': 'Loop playback off, stops at end~',
       'reel.timed': 'Play at real time intervals',
+      'reel.timedOn': 'Now playing at real time intervals~',
+      'reel.timedOff': 'Now equal time per frame, constant speed~',
 
       // ---- compare & video ----
       'lb.compare': 'Compare with previous image',

@@ -734,8 +734,9 @@
     const node = el.gallery.querySelector(`.group-title[data-date="${key}"]`)
       || (focus && el.gallery.querySelector(`.tile[data-i="${state.items.findIndex((it) => it.name === focus)}"]`));
     if (node) {
-      const top = node.getBoundingClientRect().top + scrollY - el.bar.offsetHeight - el.historyBar.offsetHeight - 8;
+      const top = node.getBoundingClientRect().top + scrollY - el.bar.offsetHeight - (el.historyBar.offsetHeight - histShift) - 8;
       window.scrollTo({ top: Math.max(0, top), behavior: reduced() ? 'auto' : 'smooth' });
+      replay(node, 'landed'); // near the end of the page it cannot reach the top, so it is pointed out as well
     }
     // The server lands on the nearest picture when the day has none.
     const hit = state.items.find((it) => it.name === focus);
@@ -1370,11 +1371,13 @@
     reel.loop = !reel.loop;
     el.reelLoop.setAttribute('aria-pressed', String(reel.loop));
     store.set('reelLoop', reel.loop ? '1' : '0');
+    toast(t(reel.loop ? 'reel.loopOn' : 'reel.loopOff'));
   });
   el.reelTimed.addEventListener('click', () => {
     reel.timed = !reel.timed;
     el.reelTimed.setAttribute('aria-pressed', String(reel.timed));
     store.set('reelTimed', reel.timed ? '1' : '0');
+    toast(t(reel.timed ? 'reel.timedOn' : 'reel.timedOff'));
   });
   // Side buttons step through the same 24 hours as the reel; the newest picture is the last step.
   function nowStep(d) {
@@ -1480,7 +1483,7 @@
     renderNow();
     renderSummary();
 
-    el.gallery.className = `gallery view-${state.view}${state.selectMode ? ' selecting' : ''}${animate ? ' animate' : ''}`;
+    el.gallery.className = `gallery view-${state.view}${selecting() ? ' selecting' : ''}${animate ? ' animate' : ''}`;
     // Grid tiles follow the page's typical aspect ratio (magma canvases are 16:9).
     const ratios = state.items.filter((it) => it.w).map((it) => it.w / it.h).sort((x, y) => x - y);
     const ratio = ratios.length ? ratios[ratios.length >> 1] : 1;
@@ -1553,7 +1556,7 @@
     el.sort.setAttribute('aria-label', t('sort.label', { label: sortLabel }));
     el.size.value = String(state.size);
     el.group.setAttribute('aria-pressed', String(state.group));
-    el.selectMode.setAttribute('aria-pressed', String(state.selectMode));
+    el.selectMode.setAttribute('aria-pressed', String(selecting()));
     const account = t(state.admin ? 'acct.manage' : 'acct.login');
     el.account.title = account;
     el.account.setAttribute('aria-label', account);
@@ -1658,9 +1661,13 @@
     }
   }
 
+  // Picking a single picture starts selecting just as the button does: from then on a click picks instead of opening.
+  const selecting = () => state.selectMode || state.selected.size > 0;
   function renderSelection() {
     const n = state.selected.size;
-    const bar = n > 0 || state.selectMode;
+    const bar = selecting();
+    el.gallery.classList.toggle('selecting', bar);
+    el.selectMode.setAttribute('aria-pressed', String(bar));
     if (bar) show(el.selbar); else hide(el.selbar);
     document.body.classList.toggle('has-selbar', bar);
     if (bar && !tourSeen('select')) maybeTour();
@@ -1694,7 +1701,6 @@
 
   function setSelectMode(on) {
     state.selectMode = on;
-    el.gallery.classList.toggle('selecting', on);
     renderControls();
     renderSelection();
   }
@@ -1704,6 +1710,7 @@
     state.lastIndex = null;
     setSelectMode(false);
   }
+  const toggleSelecting = () => { if (selecting()) clearSelection(); else setSelectMode(true); };
 
   // ---------- lightbox ----------
   let lbSeq = 0;
@@ -1964,6 +1971,7 @@
   const narrow = window.matchMedia('(max-width: 640px)');
   const sheet = window.matchMedia('(max-width: 900px)'); // the detail panel covers the picture as a bottom sheet
   narrow.addEventListener('change', () => { if (state.lbIndex >= 0) updateLightboxMeta(); });
+  sheet.addEventListener('change', () => { if (sheet.matches && state.lbIndex >= 0) setInfo(false); });
   function setInfo(on, save) {
     closeMenu();
     el.lb.classList.toggle('info-open', on);
@@ -2197,9 +2205,10 @@
     el.lbZoom.querySelector('use').setAttribute('href', zoom.on ? '#i-zoom-out' : '#i-zoom');
   }
 
+  // How far the zoomed picture can be moved each way; 0 while it still fits the screen.
+  const panRoom = () => [(el.lbImg.offsetWidth * zoom.s - el.lbStage.clientWidth) / 2, (el.lbImg.offsetHeight * zoom.s - el.lbStage.clientHeight) / 2].map((v) => Math.max(0, v));
   function clampPan() {
-    const mx = Math.max(0, (el.lbImg.offsetWidth * zoom.s - el.lbStage.clientWidth) / 2);
-    const my = Math.max(0, (el.lbImg.offsetHeight * zoom.s - el.lbStage.clientHeight) / 2);
+    const [mx, my] = panRoom();
     zoom.x = Math.min(mx, Math.max(-mx, zoom.x));
     zoom.y = Math.min(my, Math.max(-my, zoom.y));
   }
@@ -2662,7 +2671,7 @@
   el.sort.addEventListener('click', toggleSort);
   el.size.addEventListener('change', () => go(1, { size: Number(el.size.value) }));
   el.group.addEventListener('click', toggleGroup);
-  el.selectMode.addEventListener('click', () => setSelectMode(!state.selectMode));
+  el.selectMode.addEventListener('click', toggleSelecting);
   el.theme.addEventListener('click', toggleTheme);
   el.lang.addEventListener('click', toggleLang);
   el.noticeBtn.addEventListener('click', openNotices);
@@ -2703,8 +2712,7 @@
     if (!tile) return;
     const i = Number(tile.dataset.i);
     const it = state.items[i];
-    const selecting = e.target.closest('.tile-check') || (e.target.closest('.tile-open') && (state.selectMode || state.selected.size));
-    if (selecting) {
+    if (e.target.closest('.tile-check') || (e.target.closest('.tile-open') && selecting())) {
       if (e.shiftKey && state.lastIndex !== null && state.lastIndex !== i && state.items[state.lastIndex]) selectRange(state.lastIndex, i);
       else toggleSelect(it.name);
       state.lastIndex = i;
@@ -2720,7 +2728,7 @@
   el.gallery.addEventListener('pointerdown', (e) => {
     endPress();
     swallowClick = false;
-    if (e.pointerType !== 'touch' || state.selectMode || !e.target.closest('.tile-open')) return;
+    if (e.pointerType !== 'touch' || selecting() || !e.target.closest('.tile-open')) return;
     const tile = e.target.closest('.tile[data-i]');
     if (!tile) return;
     press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
@@ -2810,9 +2818,10 @@
 
   $('#sel-clear').addEventListener('click', clearSelection);
   $('#sel-page').addEventListener('click', () => {
-    for (const it of state.items) {
-      if (!state.selected.has(it.name) && !toggleSelect(it.name)) break;
-    }
+    const names = state.items.map((it) => it.name);
+    // With the whole page picked already, it takes the page back out, as a day's check does.
+    if (names.every((n) => state.selected.has(n))) names.forEach((n) => state.selected.delete(n));
+    else for (const n of names) if (!state.selected.has(n) && !toggleSelect(n)) break;
     renderSelection();
   });
   $('#sel-zip').addEventListener('click', async () => {
@@ -2892,7 +2901,10 @@
     if (menuBtn && !menuBtn.parentElement.contains(e.target) && !e.target.closest('#tour')) closeMenu();
   });
   el.lb.addEventListener('click', (e) => {
-    if (!zoom.on && (e.target === el.lb || e.target === el.lbStage || e.target.classList.contains('lb-foot'))) closeLightbox();
+    if (zoom.on || !(e.target === el.lb || e.target === el.lbStage || e.target.classList.contains('lb-foot'))) return;
+    // A detail sheet covering the picture is put away first, as with Esc.
+    if (sheet.matches && el.lb.classList.contains('info-open')) setInfo(false);
+    else closeLightbox();
   });
 
   // Mouse: click zooms towards the pointer, the wheel zooms smoothly, drag pans while zoomed.
@@ -3066,18 +3078,19 @@
       // The square root keeps a quiet day visible beside a busy one, as on the reel.
       const level = n ? Math.max(1, Math.ceil(Math.sqrt(n / peak) * 4)) : 0;
       const label = `${fmtDay(d)} · ${n ? t('cal.count', { n }) : t('cal.empty')}`;
-      html += `<button type="button" class="cal-day l${level}${key === today ? ' today' : ''}" data-date="${key}" aria-label="${esc(label)}" title="${esc(label)}"${n ? '' : ' disabled'}>${i + 1}</button>`;
+      const shown = state.date && state.date.key === key;
+      html += `<button type="button" class="cal-day l${level}${key === today ? ' today' : ''}"${shown ? ' aria-current="date"' : ''} data-date="${key}" aria-label="${esc(label)}" title="${esc(label)}"${n ? '' : ' disabled'}>${i + 1}</button>`;
     });
     $('#cal-grid').innerHTML = html;
   }
   function openCal() {
     const top = state.items[0];
-    cal.month = monthStart(top ? new Date(top.time) : new Date());
+    cal.month = monthStart(state.date ? new Date(state.date.key + 'T00:00') : top ? new Date(top.time) : new Date());
     renderCal();
     calBox.hidden = false;
     calBtn.setAttribute('aria-expanded', 'true');
     // Without overview data every day is disabled; focus the box itself so its keys stay in the calendar.
-    (calBox.querySelector('.cal-day:not(:disabled), .cal-head .icon-btn:not(:disabled)') || calBox).focus();
+    (calBox.querySelector('.cal-day[aria-current]:not(:disabled)') || calBox.querySelector('.cal-day:not(:disabled), .cal-head .icon-btn:not(:disabled)') || calBox).focus();
     if (!overview.days.size) loadOverview().then(() => { if (!calBox.hidden) renderCal(); });
   }
   function closeCal(refocus = false) {
@@ -3098,6 +3111,15 @@
   // Keys pressed in the calendar are its own; page shortcuts (arrows turn pages, L switches language) must not fire.
   calBox.addEventListener('keydown', (e) => {
     e.stopPropagation();
+    const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (move && e.target.matches('.cal-day')) {
+      e.preventDefault();
+      // On to the next day with pictures that way; days without any are skipped.
+      const days = [...calBox.querySelectorAll('.cal-day')];
+      let i = days.indexOf(e.target) + move;
+      while (days[i] && days[i].disabled) i += move;
+      if (days[i]) days[i].focus();
+    }
     if (e.key === 'Escape') { e.preventDefault(); closeCal(true); }
   });
   document.addEventListener('pointerdown', (e) => { if (!calBox.hidden && !e.target.closest('.cal-wrap')) closeCal(); });
@@ -3108,7 +3130,8 @@
     if (menuBtn && menuKey(e)) return;
     const pan = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[e.key];
     const k = e.key.toLowerCase();
-    if (pan && zoom.on) panBy(...pan);
+    // Zoomed so little that the picture still fits across, left and right go on changing pictures.
+    if (pan && zoom.on && (!pan[0] || panRoom()[0] > 0)) panBy(...pan);
     // Esc undoes one layer at a time: the zoom, then a detail sheet covering the picture, then the lightbox.
     else if (e.key === 'Escape') {
       if (zoom.on) resetZoom();
@@ -3139,7 +3162,7 @@
     if (k === 'ArrowLeft' && at > 1) turnPage(at - 1);
     else if (k === 'ArrowRight' && at < state.pages) turnPage(at + 1);
     else if (k === '1' || k === '2') setView(VIEWS[k - 1]);
-    else if (k === 's') setSelectMode(!state.selectMode);
+    else if (k === 's') toggleSelecting();
     else if (k === 't') toggleTheme();
     else if (k === 'l') toggleLang();
     else if (k === 'o') toggleSort();
@@ -3150,7 +3173,7 @@
     else if (k === '?') openDialog(el.keysDialog);
     else if (k === 'n') openNotices();
     else if (k === 'b' && !el.boardSwitch.hidden) openBoardMenu();
-    else if (k === 'Escape' && (state.selectMode || state.selected.size)) clearSelection();
+    else if (k === 'Escape' && selecting()) clearSelection();
     else return;
     e.preventDefault();
   });
@@ -3207,8 +3230,9 @@
     // A step that opens its own menu is checked once the menu is open.
     const steps = TOURS[name].filter(([sel, , hook]) => hook || onScreen(pick(sel)));
     if (!steps.length) return;
-    tour = { name, steps, i: 0, target: null, key: '', raf: 0, back: document.activeElement };
+    tour = { name, steps, i: 0, target: null, key: '', raf: 0, back: document.activeElement, top: scrollY };
     show(tourEl.root);
+    document.documentElement.classList.add('tour-open');
     tourStep(0);
     tourEl.next.focus({ preventScroll: true });
     const follow = () => { if (!tour) return; placeTour(); tour.raf = requestAnimationFrame(follow); };
@@ -3218,12 +3242,14 @@
   // done: the viewer closed or finished it, so it is not shown again; otherwise its controls went away and it waits.
   function endTour(done) {
     if (!tour) return;
-    const { name, raf, back } = tour;
+    const { name, raf, back, top } = tour;
     leaveStep();
     tour = null;
     cancelAnimationFrame(raf);
     if (done) store.set('tour.' + name, TOUR_REV[name] || '1');
     hide(tourEl.root);
+    document.documentElement.classList.remove('tour-open');
+    if (done && name === 'home') window.scrollTo({ top, behavior: reduced() ? 'auto' : 'smooth' }); // its steps scroll the page
     if (back && back.isConnected) back.focus({ preventScroll: true });
     maybeTour(done ? 400 : 800); // the next part's tour, or this one again once its controls are back
   }
