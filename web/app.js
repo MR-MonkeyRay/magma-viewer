@@ -734,6 +734,7 @@
     const node = el.gallery.querySelector(`.group-title[data-date="${key}"]`)
       || (focus && el.gallery.querySelector(`.tile[data-i="${state.items.findIndex((it) => it.name === focus)}"]`));
     if (node) {
+      measureBars(); // a link opened just now may get here before the toolbar has been measured
       const top = node.getBoundingClientRect().top + scrollY - el.bar.offsetHeight - (el.historyBar.offsetHeight - histShift) - 8;
       window.scrollTo({ top: Math.max(0, top), behavior: reduced() ? 'auto' : 'smooth' });
       replay(node, 'landed'); // near the end of the page it cannot reach the top, so it is pointed out as well
@@ -1904,6 +1905,7 @@
     el.lbZoom.disabled = on;
     el.cmpBar.hidden = !on;
     el.cmp.hidden = !base;
+    if (cmp.pic && !base) { cmp.pic.drop(); cmp.pic = null; }
     if (!on) return;
     for (const b of el.cmpBar.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === cmp.mode));
     if (!base) { el.cmpNote.textContent = t(base === null ? 'cmp.none' : 'cmp.loading'); return; }
@@ -1913,7 +1915,17 @@
     placeCmp();
     setCmpPos(cmp.pos);
     const src = boardURL(`/preview/${enc(base.name)}`);
-    if (el.cmpOld.getAttribute('src') !== src) el.cmpOld.src = src;
+    if (el.cmpOld.getAttribute('src') !== src && !(cmp.pic && cmp.pic.src === src)) {
+      // Its thumbnail stands in, so that the divider has the older picture to show from the start.
+      el.cmpOld.src = boardURL(`/thumb/${enc(base.name)}`);
+      if (cmp.pic) cmp.pic.drop();
+      const pic = cmp.pic = offscreen(src, 'high');
+      pic.done.then((ok) => {
+        if (cmp.pic !== pic) return;
+        cmp.pic = null;
+        if (ok) el.cmpOld.src = src;
+      });
+    }
     el.cmpOld.alt = t('cmp.old', { time: fmtFull(new Date(base.time)) });
     const diff = cmp.mode === 'diff';
     el.cmp.classList.toggle('diff', diff);
@@ -1938,14 +1950,17 @@
   }
 
   // Two picked pictures: the newer one opens, compared with the older one.
+  let pairing = false;
   async function comparePicked() {
-    if (state.selected.size !== 2) return;
+    if (state.selected.size !== 2 || pairing) return;
     // Moving on (another page, a picture opened, a different selection) while the pair is looked up drops it.
     let seq = routeSeq;
     const names = [...state.selected];
     const current = () => seq === routeSeq && state.selected.size === 2 && names.every((n) => state.selected.has(n));
     let pair;
-    try { pair = await Promise.all(names.map(findItem)); } catch (e) { if (current()) toast(t('load.failedLater'), 'error'); return; }
+    pairing = true;
+    busy(true);
+    try { pair = await Promise.all(names.map(findItem)); } catch (e) { if (current()) toast(t('load.failedLater'), 'error'); return; } finally { pairing = false; busy(false); }
     if (!current()) return;
     if (pair.includes(null)) { toast(t('err.image_not_found'), 'error'); return; }
     const [older, newer] = pair.sort((a, b) => new Date(a.time) - new Date(b.time));
