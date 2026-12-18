@@ -323,6 +323,7 @@
       'tile.view': '查看 {time}',
       'tile.selectAt': '选择 {time}',
       'tile.download': '下载原图',
+      'tile.failed': '图片加载失败',
       'day.selectAll': '选择这一天',
       'day.selectAllGuest': '选择这一天（访客最多 {n} 张）',
       'day.pageOfTotal': '本页 {n} / 共 {total} 张',
@@ -393,6 +394,7 @@
       'lb.next': '下一张',
       'lb.nextTip': '下一张（→）',
       'lb.panel': '画面详情',
+      'lb.blurry': '高清图没加载出来，网络恢复后会自动重试～',
       'lbp.sizeTip': '选择尺寸',
       'lbp.sizeLabel': '选择下载尺寸',
       'lbp.copy': '复制链接',
@@ -566,6 +568,9 @@
       'net.online': '网络回来啦～',
 
       // ---- server errors, by the code the API returns ----
+      'err.network': '网络不给力，没能连上服务器',
+      'err.timeout': '服务器等了好久都没回应',
+      'err.unavailable': '服务器暂时出了点问题，可能在重启',
       'err.board_not_found': '画板不存在',
       'err.auth_required': '需要管理员登录',
       'err.too_many_attempts': '尝试次数过多，请稍后再试',
@@ -906,6 +911,7 @@
       'tile.view': 'View {time}',
       'tile.selectAt': 'Select {time}',
       'tile.download': 'Download original',
+      'tile.failed': 'Couldn’t load',
       'day.selectAll': 'Select this day',
       'day.selectAllGuest': 'Select this day (visitors: up to {n} image)|Select this day (visitors: up to {n} images)',
       'day.pageOfTotal': '{n} of {total} on this page',
@@ -976,6 +982,7 @@
       'lb.next': 'Next image',
       'lb.nextTip': 'Next image (→)',
       'lb.panel': 'Image details',
+      'lb.blurry': 'HD image didn’t load, will retry once you’re back online~',
       'lbp.sizeTip': 'Choose size',
       'lbp.sizeLabel': 'Choose download size',
       'lbp.copy': 'Copy link',
@@ -1149,6 +1156,9 @@
       'net.online': 'Back online, yay!',
 
       // ---- server errors, by the code the API returns ----
+      'err.network': 'Network connection lost',
+      'err.timeout': 'The server took too long to respond',
+      'err.unavailable': 'The server is briefly unavailable',
       'err.board_not_found': 'Board not found',
       'err.auth_required': 'Admin login required',
       'err.too_many_attempts': 'Too many attempts, try again later',
@@ -1230,10 +1240,11 @@
 
   applyRoot();
   // The page is written in Chinese; in any other language it stays hidden until apply() relabels it, so it does not
-  // flash Chinese first. Should app.js never run, the page still shows once parsed.
+  // flash Chinese first. That happens as soon as the page is parsed, without waiting for a deferred app.js.
   if (lang !== 'zh') {
-    document.documentElement.classList.add('i18n-pending');
-    document.addEventListener('DOMContentLoaded', () => document.documentElement.classList.remove('i18n-pending'));
+    const root = document.documentElement;
+    root.classList.add('i18n-pending');
+    document.addEventListener('readystatechange', () => { if (root.classList.contains('i18n-pending')) apply(); });
   }
   window.i18n = {
     t, apply, set,

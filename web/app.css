@@ -645,7 +645,7 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
 }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
 .tile-open.failed::after {
-  content: "加载失败"; position: absolute; inset: 0; display: grid; place-items: center;
+  content: attr(data-failed); position: absolute; inset: 0; display: grid; place-items: center;
   color: var(--graphite); font-size: var(--fs-xs);
 }
 .tile-open.failed img { visibility: hidden; }
