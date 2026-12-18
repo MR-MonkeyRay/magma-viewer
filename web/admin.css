@@ -279,7 +279,7 @@ a.admin-board-item[aria-current="page"] { border-color: var(--outline); backgrou
   .admin-archive-item { flex-wrap: wrap; gap: 10px 16px; }
 }
 @media (max-width: 420px) {
-  .admin-board-actions { width: 100%; flex-wrap: nowrap; gap: 6px; }
+  .admin-board-actions { width: 100%; gap: 6px; }
   .admin-board-actions > .admin-auto { margin-right: auto; padding: 0; }
   .admin-archive-actions { width: 100%; }
   .admin-archive-actions .btn { flex: 1; }

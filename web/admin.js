@@ -23,7 +23,16 @@
   let confirmPending = null;
   const setUnsavedGuard = (fn = () => false) => { unsavedGuard = fn; };
   const guardUnsaved = async () => !unsavedGuard() || await confirmDialog(t('admin.unsavedConfirm'));
-  const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const small = matchMedia('(max-width: 899px)'); // the board list and a board take turns instead of standing side by side
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const reducedMotion = () => motion.matches;
+  // The mascots blink through SMIL, which the reduced-motion CSS cannot reach.
+  function stillMascots() {
+    const sprite = $('#admin-sprite');
+    if (reducedMotion()) { sprite.pauseAnimations(); sprite.setCurrentTime(0); } else sprite.unpauseAnimations();
+  }
+  // A board's page link is taken as well as its ID.
+  const boardIdOf = (value) => /^(?:https?:\/\/)?(?:www\.)?magma\.com\/d\/([\w-]+)/i.exec(value.trim())?.[1] || value.trim();
   const TOAST_ICON = { info: '#i-info', ok: '#i-ok', error: '#i-alert' };
   // The gallery toast, plus a separate live region because a node that was hidden is not reliably announced.
   function toast(message, kind = 'info') {
@@ -540,13 +549,16 @@
       save.disabled = saving || (!isNew && !dirty());
     }
     form.addEventListener('input', () => { clearErrors(); update(); });
-    form.addEventListener('change', () => { clearErrors(); update(); });
+    form.addEventListener('change', (event) => {
+      if (event.target === f.magma_id) f.magma_id.value = boardIdOf(f.magma_id.value);
+      clearErrors(); update();
+    });
     form.querySelectorAll('[data-clear]').forEach((button) => button.addEventListener('click', () => { f[button.dataset.clear].value = ''; clearErrors(); update(); }));
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       if (save.disabled) return;
       clearErrors();
-      const name = f.name.value.trim(), magmaId = f.magma_id.value.trim();
+      const name = f.name.value.trim(), magmaId = boardIdOf(f.magma_id.value);
       if (!name || [...name].length > 60) return fieldError('name', t(!name ? 'err.name_required' : 'err.name_too_long'));
       if (!/^[\w-]{1,64}$/.test(magmaId)) return fieldError('magma_id', t('err.invalid_magma_id'));
       if (f.schedule_mode.value === 'custom' && !f.schedule.value.trim()) return fieldError('schedule', t('err.invalid_schedule'));
@@ -580,11 +592,11 @@
     container.innerHTML = `<section class="admin-panel admin-board-cookie"><h2>${esc(t('admin.cookie'))}</h2><form class="admin-form admin-fields" novalidate>
       ${field(t('admin.board.cookieMode'), `${seg('cookie_mode', [['shared', t('admin.board.cookieShared')], ['override', t('admin.board.cookieOverride')]], t('admin.board.cookieMode'))}<dl class="stats" id="board-cookie-state"></dl>`)}
       <div id="board-cookie-entry">${field(t('cookie.field'), `<textarea id="board-cookie" name="cookie" class="admin-cookie" rows="4" maxlength="8192" autocomplete="off" spellcheck="false" aria-describedby="board-cookie-error board-cookie-hint"></textarea><p class="admin-hint" id="board-cookie-hint">${esc(t('cookie.hint'))}</p>`, 'board-cookie')}
-      <div class="admin-form-foot"><button type="submit" class="btn primary">${icon('i-check')}<span>${esc(t('admin.board.save'))}</span></button></div></div><p class="form-error" id="board-cookie-error" role="alert" hidden></p></form></section>`;
+      <div class="admin-form-foot"><button type="submit" class="btn primary"><span class="spinner" aria-hidden="true"></span>${icon('i-check')}<span>${esc(t('admin.board.save'))}</span></button></div></div><p class="form-error" id="board-cookie-error" role="alert" hidden></p></form></section>`;
     const form = $('form', container), input = form.elements.cookie, mode = form.elements.cookie_mode, error = $('#board-cookie-error', container);
     const path = `/api/cookie?board=${encodeURIComponent(board.id)}`;
     const save = $('[type=submit]', form);
-    const updateSave = () => { save.disabled = saving || mode.value !== 'override' || !input.value.trim(); };
+    const updateSave = () => { save.disabled = saving || mode.value !== 'override' || !input.value.trim(); save.classList.toggle('loading', saving); };
     mode.value = cookie.source === 'board' ? 'override' : 'shared';
     function paint() {
       $('#board-cookie-state', container).innerHTML = stat('cookie.label', t(`admin.board.cookieSource.${cookie.source || 'none'}`)) + stat('admin.board.cookieUpdated', dateTime(cookie.updated)) + tokenRow(token);
@@ -595,7 +607,7 @@
     async function update(remove) {
       if (saving || !context.isCurrent()) return;
       if (!remove && (mode.value !== 'override' || !input.value.trim())) { showCookieError(t('err.invalid_cookie')); input.focus(); return; }
-      saving = true; [...form.elements].forEach((node) => { node.disabled = true; }); showCookieError('');
+      saving = true; [...form.elements].forEach((node) => { node.disabled = true; }); updateSave(); showCookieError('');
       try {
         const data = await api(path, remove ? { method: 'DELETE' } : json('PUT', { cookie: input.value.trim() }));
         if (!context.isCurrent()) return;
@@ -619,13 +631,13 @@
     form.addEventListener('submit', (event) => { event.preventDefault(); update(false); });
     input.addEventListener('input', () => { showCookieError(''); updateSave(); });
     paint();
-    return { dirty: () => saving || !!input.value || (mode.value === 'override' && cookie.source !== 'board') };
+    return { dirty: () => saving || !!input.value.trim() };
   }
   async function renderBoards(container, route, context) {
     let [data, overview] = await Promise.all([api('/api/admin/boards'), getOverview()]);
     if (!context.isCurrent()) return;
     let items = data.items || [], others = data.others || [];
-    if (!route.id && items.length && !matchMedia('(max-width: 899px)').matches) {
+    if (!route.id && items.length && !small.matches) {
       history.replaceState(history.state, '', boardURL(items[0].id));
       await renderRoute(undefined, context.focusHeading); return;
     }
@@ -659,7 +671,7 @@
       detail.append(header, tabs, content);
       const tab = route.tab || 'settings';
       tabs.innerHTML = ['settings', 'history', 'data'].map((key) => `<a href="${boardURL(board.id, key)}" ${key === tab ? 'aria-current="page"' : ''}>${esc(t(`admin.board.${key}`))}</a>`).join('');
-      let headerBusy = false, headerSignature = '';
+      let headerBusy = false, headerSignature = '', reloadHistory = null;
       const dataStats = () => stat('admin.images', fmtNum(board.count)) + stat('admin.originalBytes', bytes(board.bytes)) + stat('admin.latest', dateTime(board.latest)) + stat('admin.board.createdAt', dateTime(board.created)) + stat('admin.board.id', board.id);
       const locked = () => !!overview.maintenance || [...items, ...others].some((item) => operationRunning(item.operation));
       function paintHeader() {
@@ -682,6 +694,7 @@
         const details = $('#board-data-stats', content);
         if (details) details.innerHTML = dataStats();
         content.querySelectorAll('[data-maintenance]').forEach((button) => { button.disabled = locked(); });
+        if (reloadHistory) await reloadHistory();
       }
       async function headerAction(kind) {
         if (headerBusy) return;
@@ -706,11 +719,15 @@
         setUnsavedGuard(() => editor.dirty() || cookieEditor.dirty());
       } else if (tab === 'history') {
         const load = async () => {
-          loading(content);
-          try { const result = await api(`/api/admin/history?board=${encodeURIComponent(board.id)}`); if (context.isCurrent()) content.innerHTML = historyHTML(result.items || [], false); }
-          catch (err) { if (context.isCurrent()) showError(content, err, load); }
+          const result = await api(`/api/admin/history?board=${encodeURIComponent(board.id)}`);
+          if (context.isCurrent()) content.innerHTML = historyHTML(result.items || [], false);
         };
-        await load();
+        const show = async () => {
+          loading(content);
+          try { await load(); } catch (err) { if (context.isCurrent()) showError(content, err, show); }
+        };
+        reloadHistory = load; // a fetch started from the header adds a record
+        await show();
       } else if (tab === 'data') {
         content.innerHTML = `<section class="admin-panel">${stats(dataStats())}<a class="btn ghost" href="/download/all?board=${encodeURIComponent(board.id)}" download>${icon('i-download')}<span>${esc(t('admin.board.downloadAll'))}</span></a></section><section class="admin-panel admin-danger"><h2>${esc(t('admin.board.danger'))}</h2><div class="admin-danger-row"><p class="admin-hint">${esc(t('admin.board.archiveHint'))}</p><button type="button" class="btn ghost danger" data-maintenance="archive">${esc(t('admin.board.archive'))}</button></div><div class="admin-danger-row"><p class="admin-hint">${esc(t('admin.board.deleteHint'))}</p><button type="button" class="btn ghost danger" data-maintenance="delete">${esc(t('admin.board.delete'))}</button></div><div id="board-operation" aria-live="polite"></div><p class="form-error" id="board-operation-error" role="alert" hidden></p></section>`;
         $('.stats', content).id = 'board-data-stats';
@@ -820,7 +837,7 @@
   function renderNav(page) {
     const nav = $('#admin-nav');
     nav.replaceChildren(...Object.entries(PAGES).map(([key, value]) => el('a', { href: `#${key}`, ...(key === page ? { 'aria-current': 'page' } : {}), textContent: t(value.title) })));
-    if (matchMedia('(max-width: 899px)').matches) $('[aria-current="page"]', nav)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (small.matches) $('[aria-current="page"]', nav)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   async function renderRoute(overview, focusHeading = false) {
     if (!state.admin) return;
@@ -898,7 +915,10 @@
   async function navigate(hash) {
     const next = parseRoute(hash).hash;
     if (next === state.route || !await guardUnsaved() || !state.admin) return;
+    const [from, to] = [parseRoute(state.route), parseRoute(next)];
     history.pushState({ ...history.state, mvAdminIndex: ++historyIndex }, '', next);
+    // Another page starts at its top; on small screens a board opens over the list and does too.
+    if (from.page !== to.page || (from.id !== to.id && small.matches)) window.scrollTo(0, 0);
     await renderRoute(undefined, true);
   }
   document.addEventListener('click', async (event) => {
@@ -1026,6 +1046,8 @@
     }
   }
   i18n.apply();
+  stillMascots();
+  motion.addEventListener('change', stillMascots);
   renderTheme();
   boot();
 })();
