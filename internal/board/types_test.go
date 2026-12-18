@@ -81,6 +81,39 @@ func TestSettingsNormalizeRejects(t *testing.T) {
 	}
 }
 
+func TestRenderURL(t *testing.T) {
+	for _, tc := range []struct{ id, format, want, code string }{
+		{"PVdKP7mn8r", "", "https://magma.com/api/render/PVdKP7mn8r/jpg", ""},
+		{" a_b-C1 ", "png", "https://magma.com/api/render/a_b-C1/png", ""},
+		{"", "jpg", "", "invalid_magma_id"},
+		{"../admin", "jpg", "", "invalid_magma_id"},
+		{"id?x=1", "jpg", "", "invalid_magma_id"},
+		{strings.Repeat("a", 65), "jpg", "", "invalid_magma_id"},
+		{"id", "gif", "", "invalid_format"},
+	} {
+		got, err := RenderURL(tc.id, tc.format)
+		var invalid InvalidError
+		errors.As(err, &invalid)
+		if got != tc.want || invalid.Code != tc.code {
+			t.Errorf("RenderURL(%q, %q) = %q, %v", tc.id, tc.format, got, err)
+		}
+	}
+}
+
+func TestCanonicalURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://magma.com/d/PVdKP7mn8r":              "https://magma.com/api/render/PVdKP7mn8r/jpg",
+		"https://magma.com/api/render/PVdKP7mn8r/jpg": "https://magma.com/api/render/PVdKP7mn8r/jpg",
+		"https://magma.com/api/render/PVdKP7mn8r/png": "https://magma.com/api/render/PVdKP7mn8r/png",
+		"https://example.com/d/PVdKP7mn8r":            "https://example.com/d/PVdKP7mn8r",
+		"":                                            "",
+	} {
+		if got := canonicalURL(in); got != want {
+			t.Errorf("canonicalURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestBoardInWindow(t *testing.T) {
 	from := time.Unix(100, 0)
 	until := time.Unix(200, 0)

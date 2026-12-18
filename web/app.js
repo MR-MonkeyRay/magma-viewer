@@ -42,7 +42,7 @@
     bar: $('#bar'), main: $('#main'), toTop: $('#to-top'),
     boardSwitch: $('#board-switch'), boardMenu: $('#board-menu'), currentBoard: $('#current-board'),
     history: $('#history'), historyBar: $('#history-bar'), gallery: $('#gallery'), summary: $('#summary'), empty: $('#empty'), pager: $('#pager'),
-    now: $('#now'), nowImg: $('#now-img'), nowTime: $('#now-time'), nowAgo: $('#now-ago'), nowDate: $('#now-date'), nowFacts: $('#now-facts'), nowDl: $('#now-dl'),
+    now: $('#now'), nowImg: $('#now-img'), nowTime: $('#now-time'), nowAgo: $('#now-ago'), nowDate: $('#now-date'), nowDay: $('#now-day'), nowFacts: $('#now-facts'), nowDl: $('#now-dl'),
     nowBadge: $('#now-badge'), nowView: $('#now-view'), nowPrev: $('#now-prev'), nowNext: $('#now-next'), nowBack: $('#now-back'), reel: $('#reel'), reelTrack: $('#reel-track'),
     reelHeat: $('#reel-heat'), reelFill: $('#reel-fill'), reelHead: $('#reel-head'), reelTip: $('#reel-tip'), reelPlay: $('#reel-play'),
     reelPos: $('#reel-pos'), reelSpeed: $('#reel-speed'), reelQuality: $('#reel-quality'), reelLoop: $('#reel-loop'), reelTimed: $('#reel-timed'),
@@ -54,7 +54,7 @@
     lbCount: $('#lb-count'), lbPrev: $('#lb-prev'), lbNext: $('#lb-next'), lbDownload: $('#lb-download'),
     lbSelect: $('#lb-select'), lbZoom: $('#lb-zoom'), lbLink: $('#lb-link'), lbMenu: $('#lb-menu'), lbInfo: $('#lb-info'),
     lbpDate: $('#lbp-date'), lbpTime: $('#lbp-time'), lbpAgo: $('#lbp-ago'), lbpDownload: $('#lbp-download'),
-    lbpSize: $('#lbp-size'), lbpSizeMenu: $('#lbp-size-menu'), lbpGrid: $('#lbp-grid'), lbpName: $('#lbp-name'), lbpZone: $('#lbp-zone'),
+    lbpSize: $('#lbp-size'), lbpSizeMenu: $('#lbp-size-menu'), lbpGrid: $('#lbp-grid'), lbpLine: $('#lbp-line'), lbpName: $('#lbp-name'), lbpZone: $('#lbp-zone'),
     loginDialog: $('#login-dialog'), loginForm: $('#login-form'), loginError: $('#login-error'), loginSubmit: $('#login-submit'),
     lbCompare: $('#lb-compare'), cmp: $('#lb-cmp'), cmpOld: $('#cmp-old'), cmpDiff: $('#cmp-diff'), cmpLine: $('#cmp-line'),
     cmpBar: $('#lb-cmpbar'), cmpNote: $('#cmp-note'), selCompare: $('#sel-compare'), selVideo: $('#sel-video'), reelVideo: $('#reel-video'),
@@ -77,11 +77,14 @@
   const fmtStamp = (d) => (sameDay(d, new Date()) ? fmtHM(d) : `${d.getMonth() + 1}/${d.getDate()} ${fmtHM(d)}`);
   // Tile labels drop the date when it is today; the date header or tooltip has the full time.
   const fmtTile = (d) => (state.group ? fmtHM(d) : fmtStamp(d));
-  function fmtDay(d) {
+  // Today or yesterday by name, '' for any other day.
+  function dayName(d) {
     const today = new Date();
     const yest = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-    const label = sameDay(d, today) ? t('day.today') : sameDay(d, yest) ? t('day.yesterday') : d.toLocaleDateString(i18n.locale, { weekday: 'short' });
-    return t('day.full', { date: fmtMonthDay(d), label });
+    return sameDay(d, today) ? t('day.today') : sameDay(d, yest) ? t('day.yesterday') : '';
+  }
+  function fmtDay(d) {
+    return t('day.full', { date: fmtMonthDay(d), label: dayName(d) || d.toLocaleDateString(i18n.locale, { weekday: 'short' }) });
   }
   // The year shows only when it is not this year.
   function fmtMonthDay(d) {
@@ -169,7 +172,7 @@
     el.boardSwitch.title = board ? t('board.switch', { name: board.name }) : '';
     el.boardSwitch.setAttribute('aria-label', el.boardSwitch.title);
     el.currentBoard.textContent = board ? board.name : '';
-    el.currentBoard.hidden = !board;
+    el.currentBoard.hidden = !board || !el.boardSwitch.hidden; // the switch already names it
     document.title = board ? `${board.name} · ${t('app.title')}` : t('app.title');
     // Without a board there is nothing to archive; an href of "#" plus the download attribute would save the page itself.
     const all = $('#download-all');
@@ -199,37 +202,54 @@
     el.now.classList.remove('pending');
   }
 
-  async function refreshBoards() {
+  async function refreshBoards(signal) {
     // Naming the open board lets a guest keep a hidden one reached by direct link; other hidden boards stay unlisted.
-    const id = state.board || new URL(location.href).searchParams.get('board');
-    Object.assign(boards, await api(id ? `/api/boards?board=${encodeURIComponent(id)}` : '/api/boards'), { ready: true });
+    const from = state.board;
+    const id = from || new URL(location.href).searchParams.get('board');
+    const list = await api(id ? `/api/boards?board=${encodeURIComponent(id)}` : '/api/boards', { signal });
+    if (from !== state.board) return; // switched meanwhile: this answer was about the board left
+    Object.assign(boards, list);
     if (!boards.items.length) {
       // With no board, /api/images cannot supply the usual admin flag.
-      try { await api('/api/admin/overview'); state.admin = true; } catch (e) { if (e.status === 401) state.admin = false; else throw e; }
+      try { await api('/api/admin/overview', { signal }); state.admin = true; } catch (e) { if (e.status === 401) state.admin = false; else throw e; }
     }
+    boards.ready = true;
   }
 
-  async function startBoards() {
-    if (boards.loading) return boards.loading;
-    boards.loading = (async () => {
-      try {
-        await refreshBoards();
-        switchBoard(boardFromURL());
-      } catch (e) { renderError(e); }
-      finally { boards.loading = null; }
-    })();
-    return boards.loading;
+  // again gives up on a request still under way, as when the network it was sent over is gone.
+  async function startBoards(again = false) {
+    if (boards.loading) {
+      if (!again) return;
+      boards.loading.abort();
+    }
+    const ctl = boards.loading = new AbortController();
+    state.page = readHash().page; // the placeholder for the big picture shows on page one only
+    renderSkeleton();
+    busy(true);
+    try {
+      await refreshBoards(ctl.signal);
+      if (ctl === boards.loading) switchBoard(boardFromURL());
+    } catch (e) {
+      if (ctl !== boards.loading) return;
+      renderError(e);
+      schedulePoll(); // tries again
+    } finally {
+      busy(false);
+      if (ctl === boards.loading) boards.loading = null;
+    }
   }
 
   async function openBoardMenu() {
     if (el.boardSwitch.hidden) return;
     if (menuBtn === el.boardSwitch) { closeMenu(true); return; }
     openMenu(el.boardSwitch);
+    const from = state.board;
     try {
       await refreshBoards();
+      if (from !== state.board) return;
       if (!boards.items.some((b) => b.id === state.board)) switchBoard(boardFromURL());
       else renderBoard();
-    } catch (e) { toast(e.message, 'error'); }
+    } catch (e) { if (from === state.board) toast(e.message, 'error'); }
   }
 
   function switchBoard(id, push = false) {
@@ -247,17 +267,23 @@
     lbHistory = false;
     expectPop = false;
     loadSeq++;
+    if (loadCtl) loadCtl.abort();
+    aim = null;
+    tilesRun++;
+    nearTiles.disconnect();
     overviewSeq++;
     pollSeq++;
     nowVer++;
+    if (nowPic) nowPic.drop();
+    if (reel.warm) reel.warm.abort();
     olderGen++;
     olderItems.clear();
     cmp.diff = null;
     reelStop();
     reelForget(null, true);
     reel.failed.clear();
-    Object.assign(reel, { items: [], times: [], heat: [], at: -1, from: 0, to: 0, thumbsWarm: false });
-    Object.assign(overview, { recent: null, first: '', days: new Map() });
+    Object.assign(reel, { items: [], times: [], heat: [], at: -1, from: 0, to: 0, warm: null });
+    Object.assign(overview, { recent: null, first: '', days: new Map(), failed: false });
     clearTimeout(pollTimer);
     awaitRun = '';
     awaitUntil = 0;
@@ -287,6 +313,13 @@
     const set = (n, v) => { if (n.textContent !== v) n.textContent = v; };
     document.querySelectorAll('[data-ago]').forEach((n) => set(n, fmtAgo(new Date(n.dataset.ago), n.dataset.saved === '1')));
     document.querySelectorAll('[data-until]').forEach((n) => set(n, fmtUntil(new Date(n.dataset.until))));
+    if (!el.now.hidden && el.nowTime.dateTime) renderNowDay(new Date(el.nowTime.dateTime));
+  }
+  // The day of the picture in the hero; the short form stands in the state row where the card has no room for a line.
+  function renderNowDay(d) {
+    const set = (n, v) => { if (n.textContent !== v) n.textContent = v; };
+    set(el.nowDate, fmtDay(d));
+    set(el.nowDay, dayName(d) || fmtMonthDay(d));
   }
 
   // ---------- motion helpers ----------
@@ -384,11 +417,51 @@
     toastTimer = setTimeout(() => hide(el.toast), kind === 'error' ? 4200 : 2600);
   }
 
-  async function api(path, opts) {
-    const res = await fetch(path, Object.assign({ credentials: 'same-origin' }, opts));
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw Object.assign(new Error(errorText(body) || res.statusText), { status: res.status });
-    return body;
+  // Every request ends by itself: left to the browser, a connection gone silent keeps the page waiting for minutes.
+  const READ_TIMEOUT = 15000;
+  const WRITE_TIMEOUT = 120000; // "fetch now" answers only once the picture has been downloaded
+
+  // Sends one request and hands the answer to read, all within timeout ms. A failure on the way there or back is
+  // described in the page's language and marked passing: the same request may well work a moment later.
+  async function request(path, { timeout = READ_TIMEOUT, signal, ...opts }, read) {
+    const ctl = new AbortController();
+    const abort = () => ctl.abort();
+    if (signal && signal.aborted) abort();
+    if (signal) signal.addEventListener('abort', abort);
+    const timer = setTimeout(abort, timeout);
+    try {
+      return await read(await fetch(path, { credentials: 'same-origin', ...opts, signal: ctl.signal }));
+    } catch (e) {
+      throw Object.assign(new Error(t(ctl.signal.aborted ? 'err.timeout' : 'err.network')), { passing: true });
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', abort);
+    }
+  }
+
+  // Reads are tried up to twice more when the network fails or a proxy answers in the server's place, as long as no
+  // more than 8 s have passed: after that, as when a read timed out, the viewer has waited long enough. Writes never are.
+  async function api(path, opts = {}) {
+    const writes = !!opts.method;
+    const start = Date.now();
+    for (let attempt = 1; ; attempt++) {
+      let error;
+      try {
+        const { res, text } = await request(path, { timeout: writes ? WRITE_TIMEOUT : READ_TIMEOUT, ...opts },
+          async (r) => ({ res: r, text: await r.text() }));
+        let body = null;
+        try { body = JSON.parse(text); } catch (e) { /* not from the server: a proxy's error page */ }
+        if (res.ok && body) return body;
+        error = Object.assign(new Error(body ? errorText(body) || t('err.unavailable') : t('err.unavailable')),
+          { status: res.status, passing: !body && (res.ok || res.status >= 502) });
+      } catch (e) { error = e; }
+      if (writes || !error.passing || attempt === 3 || !navigator.onLine || (opts.signal && opts.signal.aborted) || Date.now() - start > 8000) throw error;
+      await new Promise((resolve) => {
+        setTimeout(resolve, 800 * attempt ** 2);
+        if (opts.signal) opts.signal.addEventListener('abort', resolve, { once: true });
+      });
+      if (opts.signal && opts.signal.aborted) throw error;
+    }
   }
 
   // The server's message is Chinese; known codes are shown in the page's language instead.
@@ -409,15 +482,23 @@
 
   // A file that is gone, or an archive the server refuses, would leave the browser saving the error as a file.
   // Downloads ask first: HEAD for a single file, ?check for an archive, which validates without streaming it.
+  // Asking again while the answer is on its way is ignored, or a slow network would start the same download twice.
+  const asking = new Set();
   async function preflight(url, opts) {
+    if (asking.has(url)) return false;
+    asking.add(url);
+    busy(true);
     try {
-      const res = await fetch(url, Object.assign({ credentials: 'same-origin' }, opts));
+      const { res, body } = await request(url, { timeout: 30000, ...opts },
+        async (r) => ({ res: r, body: r.ok ? null : await r.json().catch(() => ({})) }));
       if (res.ok) return true;
       if (res.status === 401) { handleAuthError(res); return false; }
-      const body = await res.json().catch(() => ({}));
       toast(errorText(body) || t(res.status === 404 ? 'err.image_not_found' : 'download.failed'), 'error');
     } catch (e) {
       toast(t('download.failed'), 'error');
+    } finally {
+      asking.delete(url);
+      busy(false);
     }
     return false;
   }
@@ -471,10 +552,37 @@
   function imageDone(img, failed) {
     img.classList.add('loaded');
     const box = img.closest('.tile-open');
-    if (box) box.classList.add('ready', ...(failed ? ['failed'] : []));
+    if (!box) return;
+    box.classList.add('ready');
+    box.classList.toggle('failed', failed);
+    if (failed) box.dataset.failed = t('tile.failed');
+    else thumbsSeen.add(img.getAttribute('src'));
+  }
+  // A picture on the page that fails is asked for twice more before it counts as failed; recover() tries once again.
+  const imageTries = new WeakMap(); // img -> { src, n }
+  function retryImage(img) {
+    const src = img.getAttribute('src');
+    const last = imageTries.get(img);
+    const n = last && last.src === src ? last.n + 1 : 1;
+    if (!src || n > 2 || !navigator.onLine) return false;
+    imageTries.set(img, { src, n });
+    setTimeout(() => { if (img.isConnected && img.getAttribute('src') === src) img.src = src; }, 1000 * n * n);
+    return true;
+  }
+  // A picture loading off screen, to be shown once it can appear whole. done resolves to whether it arrived; drop
+  // ends a download no longer wanted, since on a slow network it would hold up the one that is.
+  function offscreen(src, priority) {
+    const img = new Image();
+    img.fetchPriority = priority;
+    img.src = src;
+    return {
+      src,
+      done: img.decode().then(() => true, () => img.complete && img.naturalWidth > 0),
+      drop: () => img.removeAttribute('src'),
+    };
   }
   document.addEventListener('load', (e) => { if (e.target.tagName === 'IMG') imageDone(e.target, false); }, true);
-  document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG') imageDone(e.target, true); }, true);
+  document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG' && !retryImage(e.target)) imageDone(e.target, true); }, true);
   // Cached images show at once instead of fading in again on every re-render.
   function markCached(root) {
     root.querySelectorAll('img:not(.loaded)').forEach((img) => { if (img.complete && img.naturalWidth) imageDone(img, false); });
@@ -482,13 +590,11 @@
 
   // ---------- data ----------
   // The address names the page (#p=), a day (#date=) or a picture (#img=), so any view can be shared or reloaded.
-  // A day or picture is returned for the caller to look up; only a page is applied here.
   function readHash() {
     const q = new URLSearchParams(location.hash.slice(1));
     const img = q.get('img') || '';
     const date = /^\d{4}-\d{2}-\d{2}$/.test(q.get('date') || '') ? q.get('date') : '';
-    if (!img && !date) state.page = Math.max(1, Math.floor(Number(q.get('p'))) || 1);
-    return { img, date };
+    return { img, date, page: Math.max(1, Math.floor(Number(q.get('p'))) || 1) };
   }
   const imgHash = (name) => `#img=${encodeURIComponent(name)}`;
   // History entries name the displayed board; a clean home URL stays clean until navigation.
@@ -496,22 +602,22 @@
     history[push ? 'pushState' : 'replaceState'](entry, '', boardURL(location.pathname + location.search + hash));
     boards.query = state.board;
   }
-  // Shows what the address names; on start-up and when retrying a failed load. A retried picture link that failed
-  // while being restored is restored again, so its entry is kept rather than doubled.
+  // Shows what the address names while nothing is on screen: on start-up and when retrying a failed load. A retried
+  // picture link that failed while being restored is restored again, so its entry is kept rather than doubled.
   function followHash(retry = false) {
     if (!boards.ready) return startBoards();
     if (!state.board) { renderNoBoards(); return; }
     const link = readHash();
-    if (link.img) openLinked(link.img, retry && linkFailedRestore);
+    if (link.img) openLinked(link.img, { restore: retry && linkFailedRestore });
     else if (link.date) goDate(link.date, false);
-    else load();
+    else { state.page = link.page; load(); }
   }
+  // The address of the page on screen.
+  const pageHash = () => (state.date && state.date.page === state.page ? `#date=${state.date.key}` : state.page > 1 ? `#p=${state.page}` : '');
   // Turning pages adds history entries (push); corrections replace the current one. While the lightbox is open its
   // own entry carries #img=, and closing it puts the page back.
   function writeHash(push = false) {
-    if (lbHistory) return;
-    const h = state.date && state.date.page === state.page ? `#date=${state.date.key}` : state.page > 1 ? `#p=${state.page}` : '';
-    if (location.hash !== h) setHash(h, push);
+    if (!lbHistory && location.hash !== pageHash()) setHash(pageHash(), push);
   }
   const viewerZone = () => {
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } // server time then
@@ -520,16 +626,28 @@
   const onFirstPage = () => state.sort === 'desc' && state.page === 1;
 
   let loadSeq = 0;
+  let loadCtl = null; // ends the request of a load once another one takes over
+  let aim = null; // what the load under way asks for, see load
   let foreground = 0; // non-silent loads in flight; polling must not supersede one (a link being looked up, a page turn)
   // silent reloads come from polling: no skeleton, no progress bar, new tiles are highlighted.
   // Resolves true once the page is shown, false when the request failed, null when it was superseded.
-  // around names a picture whose page to show instead of state.page; guard, when given, must still hold when the
+  // to says what to show other than the page on screen: another page, size or sort. turn ends the day being shown, and
+  // hash is what happens to the address: 'write' corrects it, 'push' adds a history entry, 'keep' leaves it alone.
+  // state and the address change only once the pictures are there, so after a failure they still match the screen.
+  // A load that replaces another takes over what that one asked for, unless it says otherwise.
+  // around names a picture whose page to show instead; guard, when given, must still hold when the
   // answer arrives or nothing is shown.
   // date (YYYY-MM-DD in the viewer's zone) does the same for the first picture of a day.
-  async function load({ scroll = false, silent = false, around = '', date = '', guard = null } = {}) {
+  async function load({ scroll = false, silent = false, around = '', date = '', guard = null, to = {} } = {}) {
     if (!state.board) { renderNoBoards(); return false; }
     const seq = ++loadSeq;
+    if (loadCtl) loadCtl.abort();
+    const { signal } = loadCtl = new AbortController();
+    const want = { page: state.page, size: state.size, sort: state.sort, turn: false, hash: 'write', ...aim, ...to };
+    // An address whose page failed to load (Back, Forward) outlives a quiet refresh of the page still on screen.
+    if (silent && location.hash !== pageHash()) want.hash = 'keep';
     if (!silent) {
+      aim = want;
       foreground++;
       if (!state.items.length) renderSkeleton();
       else el.gallery.classList.add('stale');
@@ -540,12 +658,14 @@
     const anchor = state.lastIndex !== null && state.items[state.lastIndex] ? state.items[state.lastIndex].name : null;
     try {
       const at = around ? `&around=${enc(around)}` : date ? `&date=${date}&tz=${enc(viewerZone())}` : '';
-      const d = await api(boardURL(`/api/images?page=${state.page}&size=${state.size}&sort=${state.sort}${at}`));
+      const d = await api(boardURL(`/api/images?page=${want.page}&size=${want.size}&sort=${want.sort}${at}`), { signal });
       if (seq !== loadSeq || (guard && !guard())) return null;
-      Object.assign(state, { items: d.items, total: d.total, page: d.page, size: d.size, pages: d.pages, admin: d.admin, guestLimit: d.guest_limit, task: d.task });
+      if (want.sort !== state.sort) store.set('sort', want.sort);
+      if (want.size !== state.size) store.set('size', want.size);
+      Object.assign(state, { items: d.items, total: d.total, page: d.page, size: d.size, sort: want.sort, pages: d.pages, admin: d.admin, guestLimit: d.guest_limit, task: d.task });
       if (date) state.date = { key: date, page: d.page, focus: d.focus || '' };
       // A refresh that pushed the day off this page ends the day's address; the page number takes over.
-      else if (state.date && !state.items.some((it) => fmtDate(new Date(it.time)) === state.date.key)) state.date = null;
+      else if (want.turn || (state.date && !state.items.some((it) => fmtDate(new Date(it.time)) === state.date.key))) state.date = null;
       checkNotices(d.notice);
       if (d.version) { el.version.textContent = 'v' + d.version; show(el.version); }
       // New pictures shift indexes; keep the shift-click anchor on the same picture.
@@ -558,7 +678,7 @@
         hide(el.fresh);
         if (newer) loadOverview();
       }
-      writeHash();
+      if (want.hash !== 'keep') writeHash(want.hash === 'push');
       olderItems.clear();
       olderGen++;
       // Keep an open lightbox on the same picture even though indexes shifted.
@@ -569,7 +689,6 @@
         else { state.lbIndex = Math.max(0, Math.min(state.lbIndex, state.items.length - 1)); lost = true; }
       }
       render({ animate: !silent, slide: silent ? 0 : slideDir });
-      slideDir = 0;
       if (before && before.size) markNew(before);
       if (scroll) scrollToTop();
       // The picture left this page: step() opens the right one itself; otherwise show the nearest one.
@@ -578,24 +697,28 @@
       return true;
     } catch (e) {
       if (seq !== loadSeq || (guard && !guard())) return null;
-      if (!silent) renderError(e);
+      if (silent) return false;
+      if (!state.items.length) { renderError(e); return false; }
+      toast(t('load.failed', { msg: e.message }), 'error'); // the pictures on screen stay
       return false;
     } finally {
       if (!silent) { busy(false); foreground--; }
-      if (seq === loadSeq) el.gallery.classList.remove('stale');
+      if (seq === loadSeq) {
+        aim = null;
+        slideDir = 0;
+        el.gallery.classList.remove('stale');
+        renderControls(); // the size menu shows what was picked, loaded or not
+      }
       schedulePoll();
     }
   }
 
   let slideDir = 0; // pages slide in from the side they were reached from
-  function go(page) {
+  function go(page, to = {}) {
     leaveRoute();
     slideDir = Math.sign(page - state.page);
-    state.page = page;
-    state.date = null;
     state.lastIndex = null;
-    writeHash(true);
-    return load({ scroll: true });
+    return load({ scroll: true, to: { page, turn: true, hash: 'push', ...to } });
   }
 
   // Every change of route bumps this, so a day or picture still being looked up is dropped once the viewer moved on.
@@ -612,18 +735,23 @@
   async function goDate(key, push = true) {
     leaveRoute();
     const seq = routeSeq;
-    if (push) setHash(`#date=${key}`, true);
     state.lastIndex = null;
-    const ok = await load({ date: key, guard: () => seq === routeSeq });
+    const ok = await load({ date: key, guard: () => seq === routeSeq, to: { hash: push ? 'push' : 'write' } });
     // Another load on the same route (signing in or out) replaced it: show the day again.
-    if (ok === null && seq === routeSeq) return goDate(key, false);
+    if (ok === null && seq === routeSeq) return goDate(key, push);
     if (!ok) return false;
     const focus = state.date && state.date.focus;
     const node = el.gallery.querySelector(`.group-title[data-date="${key}"]`)
       || (focus && el.gallery.querySelector(`.tile[data-i="${state.items.findIndex((it) => it.name === focus)}"]`));
     if (node) {
-      const top = node.getBoundingClientRect().top + scrollY - el.bar.offsetHeight - el.historyBar.offsetHeight - 8;
+      measureBars(); // a link opened just now may get here before the toolbar has been measured
+      // Further down the page a heading above it sticks under the toolbar, which is not where its pictures are.
+      node.style.position = 'static';
+      const y = node.getBoundingClientRect().top + scrollY;
+      node.style.position = '';
+      const top = y - el.bar.offsetHeight - (el.historyBar.offsetHeight - histShift) - 8;
       window.scrollTo({ top: Math.max(0, top), behavior: reduced() ? 'auto' : 'smooth' });
+      replay(node, 'landed'); // near the end of the page it cannot reach the top, so it is pointed out as well
     }
     // The server lands on the nearest picture when the day has none.
     const hit = state.items.find((it) => it.name === focus);
@@ -633,33 +761,33 @@
 
   // Opens the picture a link names; its page is found by around=, as when stepping across pages. restore means the
   // current history entry already names the picture (Forward into it): it is kept rather than replaced and pushed again.
-  async function openLinked(name, restore = false) {
+  // push gives the picture an entry of its own once it is found, on top of the one left.
+  async function openLinked(name, { restore = false, push = false } = {}) {
     const seq = ++routeSeq;
-    state.date = null;
     if (restore) { lbHistory = true; lbBase = null; lbRestore = seq; } // keeps load() from rewriting the entry
     // Gives the entry back unless a newer restore has taken it over.
     const release = () => { if (lbRestore === seq) { lbRestore = 0; if (state.lbIndex < 0) lbHistory = false; } };
-    const ok = await load({ around: name, guard: () => seq === routeSeq });
+    const ok = await load({ around: name, guard: () => seq === routeSeq, to: { turn: true, hash: push ? 'keep' : 'write' } });
     if (seq !== routeSeq) { release(); return; }
     // Another load on the same route (signing in or out) replaced the lookup: look the picture up again.
-    if (ok === null) return openLinked(name, restore);
+    if (ok === null) return openLinked(name, { restore, push });
     linkFailedRestore = restore && !ok;
     const i = ok ? state.items.findIndex((it) => it.name === name) : -1;
     if (i < 0) {
       release();
-      // A picture that is gone hands the address back to the page; a failed request keeps it for Retry.
+      // The address goes back to the page shown; after a failure it is kept, for Retry or for Back and Forward.
       if (ok) { writeHash(); toast(t('err.image_not_found'), 'error'); }
       return;
     }
     if (lbRestore === seq) lbRestore = 0;
+    if (push) { setHash(imgHash(name), true, { lightbox: true }); lbHistory = true; lbBase = null; }
     linking = true;
     try { openLightbox(i, 0, el.gallery.querySelector(`.tile[data-i="${i}"] .tile-open img`)); } finally { linking = false; }
   }
 
   // The newest pictures: page one, newest first.
   function goNewest() {
-    if (state.sort !== 'desc') { state.sort = 'desc'; store.set('sort', 'desc'); }
-    return go(1);
+    return go(1, { sort: 'desc' });
   }
 
   // ---------- rendering ----------
@@ -685,16 +813,42 @@
     if (!el.now.dataset.name) { el.now.classList.remove('pending'); el.now.hidden = true; }
   }
 
-  // The first row loads at once; it is the top of the screen when the big picture is not shown, so it goes first then.
-  const tileLoading = (i) => (i >= 6 ? 'loading="lazy"' : `loading="eager"${onFirstPage() ? '' : ' fetchpriority="high"'}`);
+  // Tiles load as they come near the screen. The browser's own lazy loading reaches much further ahead the slower the
+  // network is, so that a whole page of thumbnails would compete with what is on screen.
+  const nearTiles = new IntersectionObserver((entries) => {
+    for (const { target: box, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      nearTiles.unobserve(box);
+      const img = box.querySelector('img');
+      img.src = img.dataset.src;
+      img.removeAttribute('data-src');
+    }
+  }, { rootMargin: '600px 0px' });
+  const thumbsSeen = new Set(); // thumbnails that have loaded: drawn at once when the gallery is drawn again
+  let tilesRun = 0; // the gallery drawn last; an earlier one still waiting for its big picture starts nothing
+  function loadTiles() {
+    nearTiles.disconnect();
+    const run = ++tilesRun;
+    const start = () => run === tilesRun && el.gallery.querySelectorAll('img[data-src]').forEach((img) => nearTiles.observe(img.parentElement)); // an image without src may have no size
+    if (el.now.hidden) start(); else afterHero(start);
+  }
+  // The first big picture goes before everything else: on a slow network they would all arrive late together.
+  function afterHero(fn) {
+    if (el.nowImg.complete) { fn(); return; }
+    let ran = false;
+    const once = () => { if (!ran) { ran = true; fn(); } };
+    for (const type of ['load', 'error']) el.nowImg.addEventListener(type, once, { once: true });
+    setTimeout(once, 4000); // it may be stuck on a dead connection
+  }
   function tileHTML(it, i) {
     const d = new Date(it.time);
     const sel = state.selected.has(it.name);
     const name = esc(it.name);
     const list = state.view === 'list';
+    const thumb = boardURL(`/thumb/${enc(it.name)}`);
     return `<figure class="tile${sel ? ' selected' : ''}" data-i="${i}" style="--d:${i}">
       <button type="button" class="tile-check" aria-label="${esc(t('tile.selectAt', { time: fmtFull(d) }))}" aria-pressed="${sel}"><svg><use href="#i-check"/></svg></button>
-      <button type="button" class="tile-open" aria-label="${esc(t('tile.view', { time: fmtFull(d) }))}" title="${esc(fmtFull(d))}"><img ${tileLoading(i)} decoding="async" src="${esc(boardURL(`/thumb/${enc(it.name)}`))}"${it.w ? ` width="${it.w}" height="${it.h}"` : ''} alt=""></button>
+      <button type="button" class="tile-open" aria-label="${esc(t('tile.view', { time: fmtFull(d) }))}" title="${esc(fmtFull(d))}"><img decoding="async" ${thumbsSeen.has(thumb) ? 'src' : 'data-src'}="${esc(thumb)}"${it.w ? ` width="${it.w}" height="${it.h}"` : ''} alt=""></button>
       <figcaption class="tile-cap">
         <time datetime="${esc(it.time)}">${list ? fmtFull(d) : fmtTile(d)}</time>
         ${list ? `<span class="name" title="${name}">${name}</span><span class="size">${it.w ? `<span class="dims">${it.w}×${it.h} · </span>` : ''}${fmtSize(it.size)}</span>` : ''}
@@ -712,14 +866,24 @@
     if (latest === undefined) return; // the first page has not arrived: keep the placeholder
     el.now.classList.remove('pending');
     el.now.hidden = !latest;
-    if (!latest) { if (reel.playing) reelStop(); return; }
+    if (!latest) {
+      if (reel.playing) reelStop();
+      // Out of sight its preview gives way to the tiles; the picture is drawn afresh when it comes back.
+      if (nowWaits) { nowVer++; if (nowPic) nowPic.drop(); nowWaits = false; delete el.now.dataset.name; }
+      return;
+    }
     const shown = (reel.at >= 0 && reel.items[reel.at]) || latest;
     const live = shown.name === latest.name;
     const d = new Date(shown.time);
     el.now.classList.toggle('past', !live);
     el.nowBadge.textContent = live ? t('now.latest') : t('now.past');
+    // On phones the way back and "more" take turns in the same place; the keyboard focus goes along.
+    const more = $('#now-more');
+    const focused = document.activeElement;
     el.nowBack.hidden = live;
-    el.nowDate.textContent = fmtDay(d);
+    if (!live && focused === more) el.nowBack.focus({ preventScroll: true });
+    if (live && focused === el.nowBack) (more.offsetParent ? more : $('#now-zoom')).focus({ preventScroll: true });
+    renderNowDay(d);
     el.nowTime.dateTime = shown.time;
     el.nowTime.title = fmtFull(d);
     el.nowTime.textContent = fmtHM(d);
@@ -738,6 +902,8 @@
     // thumbnail fallback swaps the frame of the same picture too.
     if (reel.playing && el.now.dataset.name) {
       nowVer++; // drops a preview still loading from before playback
+      if (nowPic) nowPic.drop();
+      nowWaits = false;
       const frame = reelSrc(shown);
       if (frame.startsWith('/thumb/')) el.now.dataset.thumb = shown.name; else delete el.now.dataset.thumb;
       if (el.now.dataset.name === shown.name && el.nowImg.getAttribute('src') === frame) return;
@@ -749,8 +915,9 @@
     // A thumbnail shown by scrubbing or smooth playback is replaced by the preview once the picture holds still.
     const upgrade = !reel.playing && el.now.dataset.thumb === shown.name;
     if (el.now.dataset.name === shown.name && !upgrade) return;
-    // Every change of picture gets a version; a preview that finishes loading after a later change is dropped.
+    // Every change of picture gets a version; a preview still loading for an earlier one is dropped.
     const ver = ++nowVer;
+    if (nowPic) nowPic.drop();
     const first = !el.now.dataset.name;
     const scrubbing = reel.at >= 0 || reel.playing;
     el.now.dataset.name = shown.name;
@@ -760,6 +927,7 @@
     const src = saveData ? thumb : boardURL(`/preview/${enc(shown.name)}`);
     const swap = () => {
       if (ver !== nowVer) return;
+      nowWaits = false;
       if (shown.w) { el.nowImg.width = shown.w; el.nowImg.height = shown.h; }
       el.nowImg.src = src;
       if (first || scrubbing || upgrade || !live) { markCached(el.now); return; }
@@ -772,15 +940,30 @@
       if (shown.w) { el.nowImg.width = shown.w; el.nowImg.height = shown.h; }
       el.nowImg.src = thumb;
     } else if (scrubbing && !upgrade) el.nowImg.src = thumb;
+    // Dragging along the strip passes many pictures: the preview waits until it is let go (see endReelDrag).
+    nowWaits = !reel.dragging;
+    if (reel.dragging) { el.now.dataset.thumb = shown.name; return; }
     delete el.now.dataset.thumb;
-    const pre = new Image();
-    pre.src = src;
-    pre.decode().then(swap, swap);
+    const loadPreview = () => {
+      if (ver !== nowVer) return;
+      nowPic = offscreen(src, 'high');
+      nowPic.done.then((ok) => {
+        if (ok) { swap(); return; }
+        if (ver !== nowVer) return;
+        // The thumbnail stands in until recover() asks for the preview again.
+        nowWaits = false;
+        el.now.dataset.thumb = shown.name;
+        if (el.nowImg.getAttribute('src') !== thumb) el.nowImg.src = thumb;
+      });
+    };
+    if (first) afterHero(loadPreview); else loadPreview();
   }
 
   // ---------- reel: the last 24 hours as a heat strip, oldest on the left ----------
-  const overview = { recent: null, first: '', days: new Map() }; // days: YYYY-MM-DD -> { count }
+  const overview = { recent: null, first: '', days: new Map(), failed: false }; // days: YYYY-MM-DD -> { count }
   let nowVer = 0; // see renderNow
+  let nowPic = null; // the preview loading for the big picture
+  let nowWaits = false; // that preview, or its turn to load, is still to come
   const REEL_SPEEDS = [0.5, 1, 2, 4];
   const REEL_FRAME = 140; // ms per picture at 1×
   // Playback quality: the 480px thumbnail, the 1600px preview (default) or the original file. Larger frames take
@@ -791,6 +974,7 @@
   const REEL_FETCH_MS = 3000;
   const REEL_FETCH_MAX = 40;
   const REEL_FETCH_PARALLEL = 3;
+  const REEL_FRAME_TIMEOUT = 15000; // a frame that takes longer counts as failed, so its thumbnail shows instead
   const reelDefault = saveData ? 'thumb' : 'preview';
   const reel = {
     items: [], times: [], heat: [], at: -1, playing: false, timer: 0, dragging: false, resume: false, from: 0, to: 0,
@@ -803,13 +987,15 @@
     failed: new Set(), // frame URLs that did not load; playback shows that picture's thumbnail instead
     fetches: new Map(), // src -> AbortController while downloading ahead, null once done
     fetchWant: [], // frames to download ahead, nearest first
-    thumbsWarm: false, // the strip's thumbnails have been fetched once
+    warm: null, // AbortController of the strip's thumbnails, fetched once per board
+    misses: 0, // pictures in a row of which nothing loaded, not even the thumbnail
     warming: null, // the frames reelWarm is loading one by one; replaced or cleared to end that run
   };
   let overviewSeq = 0;
   async function loadOverview() {
     if (!state.board) return;
     const seq = ++overviewSeq;
+    overview.failed = false;
     try {
       const tz = viewerZone();
       const o = await api(boardURL(`/api/overview${tz ? `?tz=${enc(tz)}` : ''}`));
@@ -835,7 +1021,7 @@
       renderReel();
       renderOverview();
       maybeTour();
-    } catch (e) { /* the reel is optional */ }
+    } catch (e) { if (seq === overviewSeq) overview.failed = true; } // the reel is optional; recover() asks again
   }
   const reelX = (ms) => (ms - reel.from) / (reel.to - reel.from);
   const reelPct = (ms) => `${(Math.max(0, Math.min(1, reelX(ms))) * 100).toFixed(3)}%`;
@@ -897,10 +1083,10 @@
     return reel.failed.has(src) ? boardURL(`/thumb/${enc(it.name)}`) : src;
   }
 
-  // Loads and decodes the frame of picture it once. The promise settles either way: a failed frame falls back to the
-  // thumbnail, unless its load was cancelled meanwhile (see reelForget), which ends it there.
+  // Loads and decodes the frame of picture it once. A failed frame falls back to the thumbnail, unless its load was
+  // cancelled meanwhile (see reelForget), which ends it there. Resolves to whether there is anything to show.
   function reelFrame(it) {
-    if (!it) return Promise.resolve();
+    if (!it) return Promise.resolve(true);
     const src = reelSrc(it);
     let entry = reel.frames.get(src);
     if (!entry) {
@@ -908,14 +1094,24 @@
       img.src = src;
       entry = { img };
       const own = entry;
-      entry.done = img.decode().catch(() => {
-        if (reel.frames.get(src) !== own || src.startsWith('/thumb/')) return undefined;
+      // Another source ends the download and fails decode(); removing src would leave it pending for good.
+      const late = setTimeout(() => { img.src = 'data:,'; }, REEL_FRAME_TIMEOUT);
+      entry.done = img.decode().then(() => { clearTimeout(late); return true; }, () => {
+        clearTimeout(late);
+        own.failed = true;
+        if (reel.frames.get(src) !== own || src.startsWith('/thumb/')) return false;
         reel.failed.add(src);
         return reelFrame(it);
       });
       reel.frames.set(src, entry);
     }
     return entry.done;
+  }
+
+  // Frames that could not be loaded are asked for again: once the network is back, and each time round a loop.
+  function reelRetry() {
+    reel.failed.clear();
+    for (const [src, entry] of reel.frames) if (entry.failed) reel.frames.delete(src);
   }
 
   // Lets go of the frames not in keep (all of them without it). A frame still downloading finishes into the browser
@@ -969,15 +1165,15 @@
     }
   }
 
-  // The first time the strip is approached, the thumbnails around the picture shown (at most 50) are fetched a few
-  // at a time, so scrubbing and the hover preview there show at once.
+  // The first time the strip is used, the thumbnails around the picture shown (at most 50) are fetched a few at a
+  // time, so scrubbing and the hover preview there show at once.
   function warmReelThumbs() {
-    if (reel.thumbsWarm || saveData || el.reel.hidden) return;
-    reel.thumbsWarm = true;
+    if (reel.warm || saveData || el.reel.hidden) return;
+    const { signal } = reel.warm = new AbortController();
     const at = reel.at >= 0 ? reel.at : reel.items.length - 1;
     const from = Math.max(0, Math.min(at - 25, reel.items.length - 50));
     const queue = reel.items.slice(from, from + 50).map((it) => boardURL(`/thumb/${enc(it.name)}`));
-    const next = () => { const src = queue.shift(); if (src) prefetch(src).catch(() => {}).finally(next); };
+    const next = () => { const src = queue.shift(); if (src && !signal.aborted) prefetch(src, signal).catch(() => {}).finally(next); };
     for (let k = 0; k < 3; k++) next();
   }
 
@@ -1014,6 +1210,7 @@
   function reelTick(i) {
     if (!reel.playing) return;
     reelSeek(i);
+    if (!reel.at) reelRetry();
     reelWarm(reel.at);
     const last = reel.items.length - 1;
     if (reel.at >= last && !reel.loop) { reelPause(); return; }
@@ -1027,8 +1224,16 @@
     clearTimeout(reelBufferTimer);
     reelBufferTimer = setTimeout(() => { if (live()) setReelBuffering(true); }, wait + 200);
     const cur = reel.items[reel.at];
-    reelFrame(cur).then(() => {
+    reelFrame(cur).then((ok) => {
       if (!live()) return;
+      // Without a network the frames fail at once; playback stops rather than race through broken pictures.
+      reel.misses = ok ? 0 : reel.misses + 1;
+      if (reel.misses >= 3) {
+        reelPause();
+        reelForget(null, true); // downloads stuck on a dead connection would hold up the next playback
+        toast(t('load.failedLater'), 'error');
+        return;
+      }
       // A refresh that dropped this picture moved reel.at to another one, which has to be waited for in turn.
       if (reel.items[reel.at]?.name !== cur.name) { reelTick(reel.at); return; }
       renderNow(); // shows the thumbnail if the frame fell back to it
@@ -1061,6 +1266,7 @@
     reel.run++;
     setReelBuffering(false);
     reel.playing = true;
+    reel.misses = 0;
     el.reelPlay.setAttribute('aria-pressed', 'true');
     el.reelPlay.querySelector('use').setAttribute('href', '#i-pause');
     reelTick(from);
@@ -1141,6 +1347,7 @@
     el.reel.classList.remove('dragging');
     if (e.pointerType !== 'mouse') hideReelTip();
     if (reel.resume && (reel.at >= 0 || reel.loop)) reelStart(reelFrom());
+    else renderNow(); // the sharp picture, left out while dragging
   };
   // A capture can also end without a pointerup, for example when the reel is hidden mid-drag.
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) el.reelTrack.addEventListener(type, endReelDrag);
@@ -1157,12 +1364,12 @@
   });
   el.reelPlay.addEventListener('click', reelPlay);
   // Resting on or tabbing to the play button loads the first frame and starts downloading the next ones; passing over
-  // it loads nothing, and leaving it without playing lets the frame go.
+  // it loads nothing, and leaving it without playing ends those downloads.
   let reelIntentTimer = 0;
   const reelIntent = (on) => () => {
     clearTimeout(reelIntentTimer);
     if (reel.playing || reel.dragging) return;
-    if (!on) { reelForget(); return; }
+    if (!on) { reelForget(null, true); return; }
     reelIntentTimer = setTimeout(() => {
       if (reel.playing || reel.dragging) return;
       const from = reelFrom();
@@ -1174,18 +1381,23 @@
   el.reelPlay.addEventListener('focus', reelIntent(true));
   el.reelPlay.addEventListener('pointerleave', reelIntent(false));
   el.reelPlay.addEventListener('blur', reelIntent(false));
-  for (const type of ['pointerenter', 'pointerdown', 'focus']) el.reelTrack.addEventListener(type, warmReelThumbs);
+  let reelWarmTimer = 0;
+  el.reelTrack.addEventListener('pointerenter', () => { reelWarmTimer = setTimeout(warmReelThumbs, 150); });
+  el.reelTrack.addEventListener('pointerleave', () => clearTimeout(reelWarmTimer));
+  for (const type of ['pointerdown', 'focus']) el.reelTrack.addEventListener(type, warmReelThumbs);
   el.reelSpeed.addEventListener('change', () => setReelSpeed(+el.reelSpeed.value));
   el.reelQuality.addEventListener('change', () => setReelQuality(el.reelQuality.value));
   el.reelLoop.addEventListener('click', () => {
     reel.loop = !reel.loop;
     el.reelLoop.setAttribute('aria-pressed', String(reel.loop));
     store.set('reelLoop', reel.loop ? '1' : '0');
+    toast(t(reel.loop ? 'reel.loopOn' : 'reel.loopOff'));
   });
   el.reelTimed.addEventListener('click', () => {
     reel.timed = !reel.timed;
     el.reelTimed.setAttribute('aria-pressed', String(reel.timed));
     store.set('reelTimed', reel.timed ? '1' : '0');
+    toast(t(reel.timed ? 'reel.timedOn' : 'reel.timedOff'));
   });
   // Side buttons step through the same 24 hours as the reel; the newest picture is the last step.
   function nowStep(d) {
@@ -1291,7 +1503,7 @@
     renderNow();
     renderSummary();
 
-    el.gallery.className = `gallery view-${state.view}${state.selectMode ? ' selecting' : ''}${animate ? ' animate' : ''}`;
+    el.gallery.className = `gallery view-${state.view}${selecting() ? ' selecting' : ''}${animate ? ' animate' : ''}`;
     // Grid tiles follow the page's typical aspect ratio (magma canvases are 16:9).
     const ratios = state.items.filter((it) => it.w).map((it) => it.w / it.h).sort((x, y) => x - y);
     const ratio = ratios.length ? ratios[ratios.length >> 1] : 1;
@@ -1320,6 +1532,7 @@
       }).join('');
     }
     markCached(el.gallery);
+    loadTiles();
     renderPager();
     renderControls();
     renderSelection();
@@ -1363,7 +1576,7 @@
     el.sort.setAttribute('aria-label', t('sort.label', { label: sortLabel }));
     el.size.value = String(state.size);
     el.group.setAttribute('aria-pressed', String(state.group));
-    el.selectMode.setAttribute('aria-pressed', String(state.selectMode));
+    el.selectMode.setAttribute('aria-pressed', String(selecting()));
     const account = t(state.admin ? 'acct.manage' : 'acct.login');
     el.account.title = account;
     el.account.setAttribute('aria-label', account);
@@ -1397,11 +1610,8 @@
     render({ animate: true });
   }
 
-  function toggleSort() {
-    state.sort = state.sort === 'desc' ? 'asc' : 'desc';
-    store.set('sort', state.sort);
-    go(1);
-    toast(t(state.sort === 'desc' ? 'sort.desc' : 'sort.asc'));
+  async function toggleSort() {
+    if (await go(1, { sort: (aim || state).sort === 'desc' ? 'asc' : 'desc' })) toast(t(state.sort === 'desc' ? 'sort.desc' : 'sort.asc'));
   }
 
   function toggleGroup() {
@@ -1471,9 +1681,13 @@
     }
   }
 
+  // Picking a single picture starts selecting just as the button does: from then on a click picks instead of opening.
+  const selecting = () => state.selectMode || state.selected.size > 0;
   function renderSelection() {
     const n = state.selected.size;
-    const bar = n > 0 || state.selectMode;
+    const bar = selecting();
+    el.gallery.classList.toggle('selecting', bar);
+    el.selectMode.setAttribute('aria-pressed', String(bar));
     if (bar) show(el.selbar); else hide(el.selbar);
     document.body.classList.toggle('has-selbar', bar);
     if (bar && !tourSeen('select')) maybeTour();
@@ -1507,7 +1721,6 @@
 
   function setSelectMode(on) {
     state.selectMode = on;
-    el.gallery.classList.toggle('selecting', on);
     renderControls();
     renderSelection();
   }
@@ -1517,6 +1730,7 @@
     state.lastIndex = null;
     setSelectMode(false);
   }
+  const toggleSelecting = () => { if (selecting()) clearSelection(); else setSelectMode(true); };
 
   // ---------- lightbox ----------
   let lbSeq = 0;
@@ -1549,8 +1763,10 @@
     if (cmp.on) placeCmp();
   }
 
-  // The 1600px preview covers most screens; HiDPI displays and deep zoom get the original.
+  // The 1600px preview covers most screens; HiDPI displays and deep zoom get the original. With data saver on, only
+  // zooming does.
   function fullSrc(it, scale = 1) {
+    if (saveData && scale === 1) return boardURL(`/preview/${enc(it.name)}`);
     const need = el.lbImg.offsetWidth * scale * (window.devicePixelRatio || 1);
     return it.w > 1600 && need > 1600 ? boardURL(`/img/${enc(it.name)}`) : boardURL(`/preview/${enc(it.name)}`);
   }
@@ -1611,14 +1827,17 @@
 
   function renderGrid(i) {
     const it = state.items[i];
-    const prior = olderItem(i);
+    // At the edge of a page the older picture takes requests to find: only while the panel naming the gap is open.
+    const prior = el.lb.classList.contains('info-open') ? olderItem(i) : undefined;
     const older = prior && prior.time;
     const gap = older ? (new Date(it.time) - new Date(older)) / 1000 : 0;
+    // The sheet on narrow screens has the marked ones on one line instead.
+    el.lbpLine.textContent = [it.w && `${it.w}×${it.h}`, fmtSize(it.size), it.w && ratioOf(it.w, it.h)].filter(Boolean).join(' · ');
     el.lbpGrid.innerHTML = [
-      [t('lbp.dims'), it.w ? `${it.w} × ${it.h}` : t('lbp.unknown')], [t('lbp.size'), fmtSize(it.size)], [t('lbp.format'), extOf(it.name) || '—'],
-      [t('lbp.ratio'), it.w ? ratioOf(it.w, it.h) : '—'], [t('lbp.gap'), prior === undefined ? '…' : gap > 0 ? fmtGap(gap) : '—'],
+      [t('lbp.dims'), it.w ? `${it.w} × ${it.h}` : t('lbp.unknown'), true], [t('lbp.size'), fmtSize(it.size), true], [t('lbp.format'), extOf(it.name) || '—'],
+      [t('lbp.ratio'), it.w ? ratioOf(it.w, it.h) : '—', true], [t('lbp.gap'), prior === undefined ? '…' : gap > 0 ? fmtGap(gap) : '—'],
       [t('lbp.position'), el.lbCount.textContent],
-    ].map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
+    ].map(([k, v, inLine]) => `<div${inLine ? ' class="in-line"' : ''}><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
   }
 
   // The picture before the oldest one on a page sits on the neighbouring page: it is looked up by name, as when
@@ -1647,7 +1866,7 @@
   // ---------- compare ----------
   // The picture shown is compared with the one before it, or with the other of two picked pictures: the older one
   // lies over it, cut at the slider, or the difference is drawn with the changed pixels marked.
-  const cmp = { on: false, mode: 'slide', pos: 50, pin: null, seq: 0, diff: null };
+  const cmp = { on: false, mode: 'slide', pos: 50, pin: null, seq: 0, diff: null, failed: false };
   const cmpBase = (i) => (cmp.pin && cmp.pin.for === state.items[i].name ? cmp.pin.item : olderItem(i));
 
   // The overlay covers the picture exactly.
@@ -1701,12 +1920,14 @@
   function renderCmp() {
     const on = cmp.on && state.lbIndex >= 0;
     const seq = ++cmp.seq;
+    cmp.failed = false;
     const base = on ? cmpBase(state.lbIndex) : null;
     el.lb.classList.toggle('comparing', on);
     el.lbCompare.setAttribute('aria-pressed', String(on));
     el.lbZoom.disabled = on;
     el.cmpBar.hidden = !on;
     el.cmp.hidden = !base;
+    if (cmp.pic && !base) { cmp.pic.drop(); cmp.pic = null; }
     if (!on) return;
     for (const b of el.cmpBar.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === cmp.mode));
     if (!base) { el.cmpNote.textContent = t(base === null ? 'cmp.none' : 'cmp.loading'); return; }
@@ -1716,7 +1937,18 @@
     placeCmp();
     setCmpPos(cmp.pos);
     const src = boardURL(`/preview/${enc(base.name)}`);
-    if (el.cmpOld.getAttribute('src') !== src) el.cmpOld.src = src;
+    if (el.cmpOld.getAttribute('src') !== src && !(cmp.pic && cmp.pic.src === src)) {
+      // Its thumbnail stands in, so that the divider has the older picture to show from the start.
+      const thumb = boardURL(`/thumb/${enc(base.name)}`);
+      if (el.cmpOld.getAttribute('src') !== thumb) el.cmpOld.src = thumb;
+      if (cmp.pic) cmp.pic.drop();
+      const pic = cmp.pic = offscreen(src, 'high');
+      pic.done.then((ok) => {
+        if (cmp.pic !== pic) return;
+        cmp.pic = null;
+        if (ok) el.cmpOld.src = src; else cmp.failed = true; // recover() asks again
+      });
+    }
     el.cmpOld.alt = t('cmp.old', { time: fmtFull(new Date(base.time)) });
     const diff = cmp.mode === 'diff';
     el.cmp.classList.toggle('diff', diff);
@@ -1741,47 +1973,68 @@
   }
 
   // Two picked pictures: the newer one opens, compared with the older one.
+  let pairing = null; // tells whether the pair being looked up is still wanted
   async function comparePicked() {
-    if (state.selected.size !== 2) return;
+    if (state.selected.size !== 2 || (pairing && pairing())) return;
     // Moving on (another page, a picture opened, a different selection) while the pair is looked up drops it.
     let seq = routeSeq;
     const names = [...state.selected];
     const current = () => seq === routeSeq && state.selected.size === 2 && names.every((n) => state.selected.has(n));
+    pairing = current;
+    busy(true);
+    try { if (!(await findPair(names, current, () => { leaveRoute(); seq = routeSeq; }))) return; }
+    finally { busy(false); if (pairing === current) pairing = null; }
+    maybeTour();
+  }
+  async function findPair(names, current, leave) {
     let pair;
-    try { pair = await Promise.all(names.map(findItem)); } catch (e) { if (current()) toast(t('load.failedLater'), 'error'); return; }
-    if (!current()) return;
-    if (pair.includes(null)) { toast(t('err.image_not_found'), 'error'); return; }
+    try { pair = await Promise.all(names.map(findItem)); } catch (e) { if (current()) toast(t('load.failedLater'), 'error'); return false; }
+    if (!current()) return false;
+    if (pair.includes(null)) { toast(t('err.image_not_found'), 'error'); return false; }
     const [older, newer] = pair.sort((a, b) => new Date(a.time) - new Date(b.time));
     let i = state.items.findIndex((it) => it.name === newer.name);
     if (i < 0) {
       // Its page is shown first, as when a link is opened; the same checks keep a stale pair from showing it. A day
       // being shown stays until that page arrives, which ends it unless the day is on the page.
-      leaveRoute();
-      seq = routeSeq;
-      if (!(await load({ around: newer.name, guard: current }))) return;
+      leave();
+      if (!(await load({ around: newer.name, guard: current, to: { hash: 'write' } }))) return false;
       i = state.items.findIndex((it) => it.name === newer.name);
-      if (i < 0) return;
+      if (i < 0) return false;
     }
     openLightbox(i, 0, imgFor(i));
     cmp.pin = { for: newer.name, item: older };
     cmp.on = true;
     resetZoom();
     renderCmp();
-    maybeTour();
+    return true;
   }
 
   const wideScreen = window.matchMedia('(min-width: 1100px)');
   const narrow = window.matchMedia('(max-width: 640px)');
-  const sheet = window.matchMedia('(max-width: 900px)'); // the detail panel covers the picture as a bottom sheet
+  const sheet = window.matchMedia('(max-width: 900px)'); // the detail panel is a sheet under the picture
   narrow.addEventListener('change', () => { if (state.lbIndex >= 0) updateLightboxMeta(); });
-  function setInfo(on, save) {
+  sheet.addEventListener('change', () => {
+    if (state.lbIndex < 0) return;
+    if (sheet.matches) setInfo(false);
+    // The sheet's own close button is gone now, and the focus with it.
+    else if ([document.body, $('#lbp-close')].includes(document.activeElement)) el.lbInfo.focus({ preventScroll: true });
+  });
+  const sheetOpen = () => sheet.matches && el.lb.classList.contains('info-open');
+  function setInfo(on, save, move = true) {
     closeMenu();
+    if (on) el.lb.classList.remove('chrome-off');
+    const inside = !on && $('#lb-panel').contains(document.activeElement);
+    // The picture moves to its new size and place; the compare overlay and a zoomed picture are just redrawn.
+    const from = move && state.lbIndex >= 0 && on !== el.lb.classList.contains('info-open') && !zoom.on && !cmp.on && el.lbImg.getBoundingClientRect();
     el.lb.classList.toggle('info-open', on);
+    if (inside && state.lbIndex >= 0) el.lbInfo.focus({ preventScroll: true });
     el.lbInfo.setAttribute('aria-pressed', String(on));
     if (save) store.set('info', on ? '1' : '0');
     if (state.lbIndex < 0) return;
+    if (on) renderGrid(state.lbIndex);
     fitImage();
     if (zoom.on) { clampPan(); applyZoom(); }
+    if (from) flip(from);
   }
 
   function imgFor(i) {
@@ -1796,16 +2049,60 @@
     return r.width && r.bottom > 0 && r.top < innerHeight ? r : null;
   }
 
+  // A picture still on its way would be measured where it is, not where it belongs. The zoom's own transition goes on.
+  const stopMoving = () => el.lbImg.getAnimations().forEach((a) => { if (!(a instanceof CSSTransition)) a.cancel(); });
   // Moves the lightbox image between its place on the page and the stage.
   function flip(rect, back) {
+    stopMoving();
     const to = el.lbImg.getBoundingClientRect();
-    if (!rect || !to.width || reduced()) return null;
+    if (!rect || !rect.width || !to.width || reduced()) return null;
     const s = rect.width / to.width;
     const dx = rect.left + rect.width / 2 - (to.left + to.width / 2);
     const dy = rect.top + rect.height / 2 - (to.top + to.height / 2);
     const frames = [{ transform: `translate(${dx}px, ${dy}px) scale(${s})` }, { transform: 'none' }];
     if (back) frames.reverse();
     return el.lbImg.animate(frames, { duration: back ? 260 : 340, easing: 'cubic-bezier(.4, 0, .22, 1)', fill: back ? 'forwards' : 'none' });
+  }
+
+  let lbRun = 0; // bumped by every sharpen(), so an earlier one ends
+  let lbPic = null; // the picture it is loading
+  let lbSrcs = []; // what it was asked to load
+  let lbFailed = false; // it did not get them all; recover() asks again
+  const lbAhead = new Map(); // preview URL -> neighbour loading ahead
+  // Loads srcs one after another, each sharper than the last, and shows each once it is there. Whatever is on screen
+  // stays until then, and stays for good when nothing sharper arrives. shown is called after the first one.
+  async function sharpen(srcs, shown) {
+    const run = ++lbRun;
+    lbSrcs = srcs;
+    lbFailed = false;
+    // A picture that is not there at once has the network to itself; its neighbours wait for shown.
+    const spin = setTimeout(() => { if (run === lbRun) { el.lbStage.classList.add('loading'); loadAhead([]); } }, 250);
+    for (const src of srcs) {
+      const before = lbPic;
+      lbPic = offscreen(src, 'high');
+      if (before) before.drop(); // only now, so that a download both want carries on
+      const ok = await lbPic.done;
+      if (run !== lbRun) { clearTimeout(spin); return; }
+      const first = src === srcs[0];
+      if (first) { clearTimeout(spin); if (!stepping) el.lbStage.classList.remove('loading'); } // step() shows its own
+      if (!ok) { lbFailed = true; if (first) toast(t('lb.blurry'), 'error'); return; }
+      el.lbImg.src = src;
+      if (first && shown) shown();
+    }
+  }
+  function endSharpen() {
+    ++lbRun;
+    if (lbPic) lbPic.drop();
+    lbPic = null;
+    lbSrcs = [];
+    lbFailed = false;
+    loadAhead([]);
+  }
+  // Previews of the pictures likely next, at low priority; those no longer likely are dropped.
+  function loadAhead(indexes) {
+    const want = saveData ? [] : indexes.filter((k) => state.items[k]).map((k) => boardURL(`/preview/${enc(state.items[k].name)}`));
+    for (const [src, pic] of lbAhead) if (!want.includes(src)) { pic.drop(); lbAhead.delete(src); }
+    for (const src of want) if (!lbAhead.has(src)) lbAhead.set(src, offscreen(src, 'low'));
   }
 
   function openLightbox(i, dir = 0, from = null) {
@@ -1817,17 +2114,17 @@
     closeMenu();
     updateLightboxMeta();
     const img = el.lbImg;
-    const seq = ++lbSeq;
+    ++lbSeq;
     if (opening) {
       // Reopened before the closing flip ended: its forwards fill would pin the image to the old tile.
-      img.getAnimations().forEach((a) => a.cancel());
+      stopMoving();
       el.lb.classList.remove('flipping');
       lbFrom = from;
       lbReturn = document.activeElement;
       el.lb.classList.remove('chrome-off');
       show(el.lb);
       // The detail panel starts open on wide screens unless the viewer closed it last time.
-      setInfo(wideScreen.matches && store.get('info', '1') === '1');
+      setInfo(wideScreen.matches && store.get('info', '1') === '1', false, false);
       setInert(true);
       document.body.style.overflow = 'hidden';
       document.documentElement.classList.add('lb-open');
@@ -1853,20 +2150,12 @@
       img.animate([{ opacity: 0, transform: `translateX(${dir * 56}px)` }, { opacity: 1, transform: 'none' }],
         { duration: 300, easing: 'cubic-bezier(.2, .8, .2, 1)' });
     }
-    const src = fullSrc(it);
-    const spin = setTimeout(() => { if (seq === lbSeq) el.lbStage.classList.add('loading'); }, 250);
-    const pre = new Image();
-    pre.src = src;
-    const done = () => {
-      clearTimeout(spin);
-      if (seq !== lbSeq) return;
-      el.lbStage.classList.remove('loading');
-      if (!(zoom.on && img.getAttribute('src').startsWith('/img/'))) img.src = src;
-    };
-    pre.decode().then(done, done);
-    // Both neighbours load ahead, and two more in the direction of travel.
-    const ahead = dir && !saveData ? [i + dir, i - dir, i + 2 * dir, i + 3 * dir] : [i + 1, i - 1];
-    for (const k of ahead) if (state.items[k]) new Image().src = fullSrc(state.items[k]);
+    el.lbStage.classList.remove('loading');
+    const preview = boardURL(`/preview/${enc(it.name)}`);
+    const full = fullSrc(it);
+    // Once the picture itself is there both neighbours load ahead, and two more in the direction of travel.
+    sharpen(full === preview ? [preview] : [preview, full],
+      () => loadAhead(dir ? [i + dir, i - dir, i + 2 * dir, i + 3 * dir] : [i + 1, i - 1]));
     renderSelection();
     renderCmp();
   }
@@ -1878,6 +2167,7 @@
     // A reload re-renders the tiles, so the button that opened the lightbox may be gone.
     const back = lbReturn && lbReturn.isConnected ? lbReturn : shown && shown.closest('button');
     ++lbSeq;
+    endSharpen();
     state.lbIndex = -1;
     cmp.on = false;
     cmp.pin = null;
@@ -1942,29 +2232,24 @@
     if (i >= 0 && i < state.items.length) return openLightbox(i, delta);
     if (state.page + delta < 1 || state.page + delta > state.pages) return;
     stepping = true;
-    const from = state.page;
     // Closing or reopening the lightbox meanwhile bumps lbSeq; this step then leaves the new view alone.
     const seq = lbSeq;
     const current = () => seq === lbSeq && state.lbIndex >= 0;
+    const spin = setTimeout(() => { if (current()) el.lbStage.classList.add('loading'); }, 250);
     try {
       const name = await neighbour(state.items[state.lbIndex].name, delta);
       if (name === null || !current()) return;
       // With the neighbour's name its page is found by around=; without it, the next page is the best guess.
-      const page = name ? state.page : state.page + delta;
       slideDir = delta;
-      state.page = page;
       state.lastIndex = null;
       // The guard keeps a page that arrives after the lightbox was closed or reopened from replacing the gallery.
-      if (await load({ scroll: true, around: name || '', guard: current })) {
+      if (await load({ scroll: true, around: name || '', guard: current, to: name ? {} : { page: state.page + delta } })) {
         const k = name ? state.items.findIndex((it) => it.name === name) : delta < 0 ? state.items.length - 1 : 0;
         if (k >= 0) openLightbox(k, delta);
-      } else if (state.page === page) {
-        // Nothing new was shown: put the page back under the pictures still on screen.
-        state.page = from;
-        writeHash();
-        if (current()) { render(); toast(t('load.failedLater'), 'error'); }
       }
     } finally {
+      clearTimeout(spin);
+      if (current()) el.lbStage.classList.remove('loading');
       stepping = false;
     }
   }
@@ -1977,9 +2262,10 @@
     el.lbZoom.querySelector('use').setAttribute('href', zoom.on ? '#i-zoom-out' : '#i-zoom');
   }
 
+  // How far the zoomed picture can be moved each way; 0 while it still fits the screen.
+  const panRoom = () => [(el.lbImg.offsetWidth * zoom.s - el.lbStage.clientWidth) / 2, (el.lbImg.offsetHeight * zoom.s - el.lbStage.clientHeight) / 2].map((v) => Math.max(0, v));
   function clampPan() {
-    const mx = Math.max(0, (el.lbImg.offsetWidth * zoom.s - el.lbStage.clientWidth) / 2);
-    const my = Math.max(0, (el.lbImg.offsetHeight * zoom.s - el.lbStage.clientHeight) / 2);
+    const [mx, my] = panRoom();
     zoom.x = Math.min(mx, Math.max(-mx, zoom.x));
     zoom.y = Math.min(my, Math.max(-my, zoom.y));
   }
@@ -1995,6 +2281,7 @@
     if (state.lbIndex < 0 || cmp.on || !img.offsetWidth) return;
     s = Math.min(MAX_ZOOM, Math.max(1, s));
     if (s < 1.02) return resetZoom();
+    stopMoving();
     const r = img.getBoundingClientRect();
     const mx = r.left + r.width / 2 - zoom.x;
     const my = r.top + r.height / 2 - zoom.y;
@@ -2005,8 +2292,11 @@
     zoom.s = s;
     zoom.on = true;
     clampPan();
-    const want = fullSrc(state.items[state.lbIndex], s);
-    if (want.startsWith('/img/') && !img.getAttribute('src').startsWith('/img/')) img.src = want;
+    const it = state.items[state.lbIndex];
+    const want = fullSrc(it, s);
+    if (want.startsWith('/img/') && !img.getAttribute('src').startsWith('/img/') && (lbFailed || lbSrcs[lbSrcs.length - 1] !== want)) {
+      sharpen(/\/thumb\//.test(img.src) ? [boardURL(`/preview/${enc(it.name)}`), want] : [want]);
+    }
     applyZoom();
   }
 
@@ -2343,18 +2633,20 @@
   const isUnread = (n) => noticeTime(n) > notices.seen;
 
   // stamp is the newest publish time the image list reports; a change means the list is stale.
-  function checkNotices(stamp) {
+  async function checkNotices(stamp) {
     if (stamp === notices.stamp) return;
+    const before = notices.stamp;
     notices.stamp = stamp;
-    loadNotices();
+    if (!(await loadNotices()) && notices.stamp === stamp) notices.stamp = before; // the next answer asks again
   }
 
   async function loadNotices() {
     try {
       notices.items = (await api('/api/notices')).items;
-    } catch (e) { return; }
+    } catch (e) { return false; }
     renderBell();
     if (el.noticeDialog.open) renderNotices();
+    return true;
   }
 
   function renderBell() {
@@ -2435,9 +2727,9 @@
   // ---------- events: header & gallery ----------
   document.querySelectorAll('.seg [data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
   el.sort.addEventListener('click', toggleSort);
-  el.size.addEventListener('change', () => { state.size = Number(el.size.value); store.set('size', state.size); go(1); });
+  el.size.addEventListener('change', () => go(1, { size: Number(el.size.value) }));
   el.group.addEventListener('click', toggleGroup);
-  el.selectMode.addEventListener('click', () => setSelectMode(!state.selectMode));
+  el.selectMode.addEventListener('click', toggleSelecting);
   el.theme.addEventListener('click', toggleTheme);
   el.lang.addEventListener('click', toggleLang);
   el.noticeBtn.addEventListener('click', openNotices);
@@ -2478,8 +2770,7 @@
     if (!tile) return;
     const i = Number(tile.dataset.i);
     const it = state.items[i];
-    const selecting = e.target.closest('.tile-check') || (e.target.closest('.tile-open') && (state.selectMode || state.selected.size));
-    if (selecting) {
+    if (e.target.closest('.tile-check') || (e.target.closest('.tile-open') && selecting())) {
       if (e.shiftKey && state.lastIndex !== null && state.lastIndex !== i && state.items[state.lastIndex]) selectRange(state.lastIndex, i);
       else toggleSelect(it.name);
       state.lastIndex = i;
@@ -2495,7 +2786,7 @@
   el.gallery.addEventListener('pointerdown', (e) => {
     endPress();
     swallowClick = false;
-    if (e.pointerType !== 'touch' || state.selectMode || !e.target.closest('.tile-open')) return;
+    if (e.pointerType !== 'touch' || selecting() || !e.target.closest('.tile-open')) return;
     const tile = e.target.closest('.tile[data-i]');
     if (!tile) return;
     press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
@@ -2536,27 +2827,25 @@
       // Renamed to this picture and restored like a link, so a failure leaves Retry on it.
       if (takeover) {
         setHash(imgHash(name), false, history.state);
-        openLinked(name, true);
+        openLinked(name, { restore: true });
         return;
       }
       // On page one the hero is usually just newer than the gallery: a quiet refresh catches it up. A route taken
       // meanwhile (a day, a page) wins over this click; polling waits for it, as for any foreground load.
-      if (onFirstPage()) {
+      if (onFirstPage() && !aim) {
         leaveRoute();
         const seq = routeSeq;
         foreground++;
+        busy(true);
         let ok;
-        try { ok = await load({ silent: true, guard: () => seq === routeSeq }); } finally { foreground--; }
+        try { ok = await load({ silent: true, guard: () => seq === routeSeq }); } finally { foreground--; busy(false); }
+        if (ok === false) toast(t('load.failedLater'), 'error');
         if (!ok) return;
         i = state.items.findIndex((it) => it.name === name);
       }
-      // Not on this page (an older reel frame, say) the picture gets an entry of its own and is restored into it like
-      // a link: its page is shown under it, and closing goes back to the entry left, which shows its page again.
-      if (i < 0) {
-        setHash(imgHash(name), true, { lightbox: true });
-        openLinked(name, true);
-        return;
-      }
+      // Not on this page (an older reel frame, say) the picture gets an entry of its own: its page is shown under it,
+      // and closing goes back to the entry left, which shows its page again.
+      if (i < 0) { openLinked(name, { push: true }); return; }
     }
     openLightbox(i, 0, el.nowImg);
   }
@@ -2587,9 +2876,10 @@
 
   $('#sel-clear').addEventListener('click', clearSelection);
   $('#sel-page').addEventListener('click', () => {
-    for (const it of state.items) {
-      if (!state.selected.has(it.name) && !toggleSelect(it.name)) break;
-    }
+    const names = state.items.map((it) => it.name);
+    // With the whole page picked already, it takes the page back out, as a day's check does.
+    if (names.every((n) => state.selected.has(n))) names.forEach((n) => state.selected.delete(n));
+    else for (const n of names) if (!state.selected.has(n) && !toggleSelect(n)) break;
     renderSelection();
   });
   $('#sel-zip').addEventListener('click', async () => {
@@ -2665,11 +2955,15 @@
     if (chip && await copyLink(chip.dataset.fmt, chip.textContent)) replay(chip, 'done');
   });
   el.lbInfo.addEventListener('click', () => setInfo(!el.lb.classList.contains('info-open'), true));
+  $('#lbp-close').addEventListener('click', () => setInfo(false));
   document.addEventListener('pointerdown', (e) => {
     if (menuBtn && !menuBtn.parentElement.contains(e.target) && !e.target.closest('#tour')) closeMenu();
   });
   el.lb.addEventListener('click', (e) => {
-    if (!zoom.on && (e.target === el.lb || e.target === el.lbStage || e.target.classList.contains('lb-foot'))) closeLightbox();
+    if (zoom.on || !(e.target === el.lb || e.target === el.lbStage || e.target.classList.contains('lb-foot'))) return;
+    // An open detail sheet is put away first, as with Esc.
+    if (sheetOpen()) setInfo(false);
+    else closeLightbox();
   });
 
   // Mouse: click zooms towards the pointer, the wheel zooms smoothly, drag pans while zoomed.
@@ -2679,7 +2973,8 @@
   el.lbImg.addEventListener('click', (e) => {
     if (Date.now() - lastTouch < 700) return;
     if (dragMoved) { dragMoved = false; return; }
-    toggleZoom(e.clientX, e.clientY);
+    if (sheetOpen() && !zoom.on) setInfo(false); // as with a tap
+    else toggleZoom(e.clientX, e.clientY);
   });
   let wheelTimer;
   el.lbStage.addEventListener('wheel', (e) => {
@@ -2772,7 +3067,8 @@
         toggleZoom(x, y);
       } else {
         lastTap = now;
-        if (onImg) tapTimer = setTimeout(() => el.lb.classList.toggle('chrome-off'), 300);
+        // With the detail sheet open a tap gives the picture its space back; otherwise it hides the controls.
+        if (onImg) tapTimer = setTimeout(() => { if (sheetOpen()) setInfo(false); else el.lb.classList.toggle('chrome-off'); }, 300);
       }
       return;
     }
@@ -2843,18 +3139,19 @@
       // The square root keeps a quiet day visible beside a busy one, as on the reel.
       const level = n ? Math.max(1, Math.ceil(Math.sqrt(n / peak) * 4)) : 0;
       const label = `${fmtDay(d)} · ${n ? t('cal.count', { n }) : t('cal.empty')}`;
-      html += `<button type="button" class="cal-day l${level}${key === today ? ' today' : ''}" data-date="${key}" aria-label="${esc(label)}" title="${esc(label)}"${n ? '' : ' disabled'}>${i + 1}</button>`;
+      const shown = state.date && state.date.key === key;
+      html += `<button type="button" class="cal-day l${level}${key === today ? ' today' : ''}"${shown ? ' aria-current="date"' : ''} data-date="${key}" aria-label="${esc(label)}" title="${esc(label)}"${n ? '' : ' disabled'}>${i + 1}</button>`;
     });
     $('#cal-grid').innerHTML = html;
   }
   function openCal() {
     const top = state.items[0];
-    cal.month = monthStart(top ? new Date(top.time) : new Date());
+    cal.month = monthStart(state.date ? new Date(state.date.key + 'T00:00') : top ? new Date(top.time) : new Date());
     renderCal();
     calBox.hidden = false;
     calBtn.setAttribute('aria-expanded', 'true');
     // Without overview data every day is disabled; focus the box itself so its keys stay in the calendar.
-    (calBox.querySelector('.cal-day:not(:disabled), .cal-head .icon-btn:not(:disabled)') || calBox).focus();
+    (calBox.querySelector('.cal-day[aria-current]:not(:disabled)') || calBox.querySelector('.cal-day:not(:disabled), .cal-head .icon-btn:not(:disabled)') || calBox).focus();
     if (!overview.days.size) loadOverview().then(() => { if (!calBox.hidden) renderCal(); });
   }
   function closeCal(refocus = false) {
@@ -2875,6 +3172,15 @@
   // Keys pressed in the calendar are its own; page shortcuts (arrows turn pages, L switches language) must not fire.
   calBox.addEventListener('keydown', (e) => {
     e.stopPropagation();
+    const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (move && e.target.matches('.cal-day')) {
+      e.preventDefault();
+      // On to the next day with pictures that way; days without any are skipped.
+      const days = [...calBox.querySelectorAll('.cal-day')];
+      let i = days.indexOf(e.target) + move;
+      while (days[i] && days[i].disabled) i += move;
+      if (days[i]) days[i].focus();
+    }
     if (e.key === 'Escape') { e.preventDefault(); closeCal(true); }
   });
   document.addEventListener('pointerdown', (e) => { if (!calBox.hidden && !e.target.closest('.cal-wrap')) closeCal(); });
@@ -2885,15 +3191,13 @@
     if (menuBtn && menuKey(e)) return;
     const pan = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[e.key];
     const k = e.key.toLowerCase();
-    if (pan && zoom.on) panBy(...pan);
-    // Esc undoes one layer at a time: the zoom, then a detail sheet covering the picture, then the lightbox.
+    // Zoomed so little that the picture still fits across, left and right go on changing pictures.
+    if (pan && zoom.on && (!pan[0] || panRoom()[0] > 0)) panBy(...pan);
+    // Esc undoes one layer at a time: the zoom, then the detail sheet, then the lightbox.
     else if (e.key === 'Escape') {
       if (zoom.on) resetZoom();
-      else if (sheet.matches && el.lb.classList.contains('info-open')) {
-        const inside = $('#lb-panel').contains(document.activeElement);
-        setInfo(false);
-        if (inside) el.lbInfo.focus();
-      } else closeLightbox();
+      else if (sheetOpen()) setInfo(false);
+      else closeLightbox();
     }
     else if (e.key === 'ArrowLeft') step(-1);
     else if (e.key === 'ArrowRight') step(1);
@@ -2912,10 +3216,11 @@
     if (menuBtn && menuKey(e)) return;
     if (document.querySelector('dialog[open]') || (e.target instanceof Element && e.target.closest('input, select, textarea, [contenteditable]'))) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-    if (k === 'ArrowLeft' && state.page > 1) turnPage(state.page - 1);
-    else if (k === 'ArrowRight' && state.page < state.pages) turnPage(state.page + 1);
+    const at = (aim || state).page; // pressed again before the page is there, an arrow goes on from the page asked for
+    if (k === 'ArrowLeft' && at > 1) turnPage(at - 1);
+    else if (k === 'ArrowRight' && at < state.pages) turnPage(at + 1);
     else if (k === '1' || k === '2') setView(VIEWS[k - 1]);
-    else if (k === 's') setSelectMode(!state.selectMode);
+    else if (k === 's') toggleSelecting();
     else if (k === 't') toggleTheme();
     else if (k === 'l') toggleLang();
     else if (k === 'o') toggleSort();
@@ -2926,7 +3231,7 @@
     else if (k === '?') openDialog(el.keysDialog);
     else if (k === 'n') openNotices();
     else if (k === 'b' && !el.boardSwitch.hidden) openBoardMenu();
-    else if (k === 'Escape' && (state.selectMode || state.selected.size)) clearSelection();
+    else if (k === 'Escape' && selecting()) clearSelection();
     else return;
     e.preventDefault();
   });
@@ -2983,8 +3288,9 @@
     // A step that opens its own menu is checked once the menu is open.
     const steps = TOURS[name].filter(([sel, , hook]) => hook || onScreen(pick(sel)));
     if (!steps.length) return;
-    tour = { name, steps, i: 0, target: null, key: '', raf: 0, back: document.activeElement };
+    tour = { name, steps, i: 0, target: null, key: '', raf: 0, back: document.activeElement, top: scrollY };
     show(tourEl.root);
+    document.documentElement.classList.add('tour-open');
     tourStep(0);
     tourEl.next.focus({ preventScroll: true });
     const follow = () => { if (!tour) return; placeTour(); tour.raf = requestAnimationFrame(follow); };
@@ -2994,12 +3300,14 @@
   // done: the viewer closed or finished it, so it is not shown again; otherwise its controls went away and it waits.
   function endTour(done) {
     if (!tour) return;
-    const { name, raf, back } = tour;
+    const { name, raf, back, top } = tour;
     leaveStep();
     tour = null;
     cancelAnimationFrame(raf);
     if (done) store.set('tour.' + name, TOUR_REV[name] || '1');
     hide(tourEl.root);
+    document.documentElement.classList.remove('tour-open');
+    if (done && name === 'home') window.scrollTo({ top, behavior: reduced() ? 'auto' : 'smooth' }); // its steps scroll the page
     if (back && back.isConnected) back.focus({ preventScroll: true });
     maybeTour(done ? 400 : 800); // the next part's tour, or this one again once its controls are back
   }
@@ -3248,11 +3556,26 @@
     pollTimer = setTimeout(poll, delay);
   }
 
+  // The server answers: whatever a lost connection left missing on the page is asked for again.
+  function recover() {
+    if (!foreground && el.gallery.querySelector('.load-error')) followHash(true);
+    el.gallery.querySelectorAll('.tile-open.failed').forEach((box) => {
+      const img = box.querySelector('img');
+      box.classList.remove('ready', 'failed');
+      img.classList.remove('loaded');
+      img.src = img.getAttribute('src');
+    });
+    if (overview.failed) loadOverview();
+    if (el.now.dataset.thumb && !reel.playing && !reel.dragging) renderNow();
+    if (lbFailed) sharpen(lbSrcs);
+    if (cmp.failed) renderCmp();
+  }
+
   let pollSeq = 0;
   async function poll() {
     clearTimeout(pollTimer);
-    if (!state.board) return;
     if (document.hidden) return; // resumed by visibilitychange
+    if (!state.board) { if (!boards.ready) startBoards(); return; }
     lastPoll = Date.now();
     const seq = ++pollSeq;
     let again = false;
@@ -3284,10 +3607,11 @@
           // Re-rendering would drop keyboard focus anywhere in the history section, the toolbar and pager included.
           const idle = state.lbIndex < 0 && window.scrollY < 400 && !document.querySelector('dialog[open]') &&
             !el.history.contains(document.activeElement) && !foreground;
-          if (idle) { await load({ silent: true }); return; } // load reschedules
+          if (idle) { await load({ silent: true }); recover(); return; } // load reschedules
         }
         show(el.fresh);
       }
+      recover(); // last, so that it asks for what the page shows now
     } catch (e) { /* offline: try again next tick */ }
     schedulePoll(again ? 4000 : undefined);
   }
@@ -3298,10 +3622,17 @@
     if (Date.now() - lastPoll > 15000) poll(); else schedulePoll();
   });
   window.addEventListener('offline', () => toast(t('net.offline'), 'error'));
-  window.addEventListener('online', () => { toast(t('net.online'), 'ok'); poll(); });
+  window.addEventListener('online', () => {
+    toast(t('net.online'), 'ok');
+    reelRetry();
+    if (boards.loading) startBoards(true); else poll();
+  });
   setInterval(() => { if (!document.hidden) tickTimes(); }, 1000);
 
-  $('#fresh-btn').addEventListener('click', () => { hide(el.fresh); goNewest(); });
+  $('#fresh-btn').addEventListener('click', async () => {
+    hide(el.fresh);
+    if (await goNewest() === false) show(el.fresh);
+  });
 
   // ---------- layout ----------
   let scrollQueued = false;
@@ -3353,11 +3684,12 @@
     if (!boards.ready || !state.board) return;
     if (new URL(e.oldURL).searchParams.get('board') !== new URL(e.newURL).searchParams.get('board')) return; // popstate restored the board and hash together
     leaveRoute();
-    const before = state.page;
+    // Closing the lightbox, or back from a page that failed to load. With nothing on screen there is no page to keep.
+    if (!aim && location.hash === pageHash() && !el.gallery.querySelector('.load-error')) return;
     const link = readHash();
-    if (link.img) { if (state.lbIndex < 0) openLinked(link.img, true); }
+    if (link.img) { if (state.lbIndex < 0) openLinked(link.img, { restore: true }); }
     else if (link.date) goDate(link.date, false);
-    else if (state.page !== before || state.date) { state.date = null; load({ scroll: true }); }
+    else load({ scroll: true, to: { page: link.page, turn: true, hash: 'write' } });
   });
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderTheme);
   motion.addEventListener('change', stillMascots);

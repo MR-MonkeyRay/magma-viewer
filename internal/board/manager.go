@@ -61,6 +61,8 @@ var ErrMaintenanceBusy = errors.New("画板维护任务进行中")
 
 type Summary struct {
 	Board
+	MagmaID  string    `json:"magma_id,omitempty"`
+	Format   string    `json:"format,omitempty"`
 	Count    int       `json:"count"`
 	Latest   time.Time `json:"latest,omitzero"`
 	Bytes    int64     `json:"bytes"`
@@ -326,6 +328,7 @@ func (m *Manager) Resolve(id string) (*Runtime, Board, error) {
 func (m *Manager) summary(rt *Runtime, b Board) Summary {
 	s := Summary{Board: b, Count: rt.Store.Count(), Bytes: rt.Store.Bytes(),
 		Paused: rt.Fetcher.Status().Paused, Schedule: m.effective(b), NextRun: m.NextRun(b.ID)}
+	s.MagmaID, s.Format = parseMagmaURL(b.URL)
 	if latest, ok := rt.Store.Latest(); ok {
 		s.Latest = latest.Time
 	}

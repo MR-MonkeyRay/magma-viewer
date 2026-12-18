@@ -20,7 +20,9 @@
       "admin.board.data": "数据",
       "admin.board.gallery": "在画廊中查看",
       "admin.board.name": "名称",
-      "admin.board.url": "画板地址",
+      "admin.board.magmaId": "Magma 画板 ID",
+      "admin.board.magmaIdHint": "画板链接 magma.com/d/ 后面的部分",
+      "admin.board.format": "图片格式",
       "admin.board.frequency": "抓取频率",
       "admin.board.followGlobal": "跟随全局（{schedule}）",
       "admin.board.custom": "自定义",
@@ -38,6 +40,14 @@
       "admin.board.hiddenHint": "隐藏后仍可凭链接访问",
       "admin.board.sort": "排序",
       "admin.board.sortHint": "保存时间相同时，数值小的在前",
+      "admin.board.more": "更多设置",
+      "admin.board.moreHint": "频率、有效期、可见、排序",
+      "admin.guide.first": "还没抓过图，Cookie 已就绪",
+      "admin.guide.noCookie": "还没抓过图，先准备好可用的 Cookie",
+      "admin.guide.fetch": "先抓一张试试",
+      "admin.guide.cookie": "去设置 Cookie",
+      "admin.guide.saved": "第一张已经存好，可以开启自动抓取了",
+      "admin.guide.auto": "开启自动抓取",
       "admin.board.save": "保存",
       "admin.board.create": "创建画板",
       "admin.board.saved": "画板设置已保存",
@@ -72,12 +82,13 @@
       "admin.archive.empty": "暂无归档包",
       "err.name_required": "请填写画板名称",
       "err.name_too_long": "画板名称最多 60 字",
-      "err.invalid_url": "请输入有效的 HTTP(S) 地址",
+      "err.invalid_magma_id": "请填写画板 ID，只能包含字母、数字、- 和 _",
+      "err.invalid_format": "图片格式只支持 JPG 或 PNG",
       "err.invalid_schedule": "同步频率格式无效",
       "err.invalid_window": "开始时间必须早于结束时间",
       "err.invalid_sort": "排序值需为 -100000 到 100000 的整数",
       "err.board_busy": "正在抓取，请稍后再试",
-      "err.no_url": "未设置画板地址",
+      "err.no_url": "未设置画板 ID",
       "err.board_inactive": "画板当前不可抓取",
       "err.maintenance_busy": "已有归档或删除任务在进行，请稍后再试",
       "err.board_save_failed": "保存画板失败",
@@ -235,7 +246,7 @@
       'fail.timeout': 'magma 服务器响应超时',
       'fail.auth': 'Cookie 已失效，请更新 Cookie',
       'fail.http': 'magma 服务器返回了异常状态',
-      'fail.not_image': '拿到的不是图片，可能需要重新登录',
+      'fail.not_image': '拿到的不是图片，请检查画板 ID 或更新 Cookie',
       'fail.too_large': '图片超过大小上限',
       'fail.save': '下载成功但保存到磁盘失败',
       'fail.other': '抓取失败',
@@ -250,7 +261,11 @@
       'reel.qPreview': '高清',
       'reel.qOriginal': '原图',
       'reel.loop': '循环回放',
+      'reel.loopOn': '循环回放已开启，播完从头播～',
+      'reel.loopOff': '循环回放已关闭，播完就停～',
       'reel.timed': '按真实时间间隔回放',
+      'reel.timedOn': '已改为按真实时间间隔回放～',
+      'reel.timedOff': '已改为每张停留相同，匀速回放～',
 
       // ---- compare & video ----
       'lb.compare': '与上一张对比',
@@ -320,6 +335,7 @@
       'tile.view': '查看 {time}',
       'tile.selectAt': '选择 {time}',
       'tile.download': '下载原图',
+      'tile.failed': '图片加载失败',
       'day.selectAll': '选择这一天',
       'day.selectAllGuest': '选择这一天（访客最多 {n} 张）',
       'day.pageOfTotal': '本页 {n} / 共 {total} 张',
@@ -390,6 +406,7 @@
       'lb.next': '下一张',
       'lb.nextTip': '下一张（→）',
       'lb.panel': '画面详情',
+      'lb.blurry': '高清图没加载出来，网络恢复后会自动重试～',
       'lbp.sizeTip': '选择尺寸',
       'lbp.sizeLabel': '选择下载尺寸',
       'lbp.copy': '复制链接',
@@ -563,6 +580,9 @@
       'net.online': '网络回来啦～',
 
       // ---- server errors, by the code the API returns ----
+      'err.network': '网络不给力，没能连上服务器',
+      'err.timeout': '服务器等了好久都没回应',
+      'err.unavailable': '服务器暂时出了点问题，可能在重启',
       'err.board_not_found': '画板不存在',
       'err.auth_required': '需要管理员登录',
       'err.too_many_attempts': '尝试次数过多，请稍后再试',
@@ -600,7 +620,9 @@
       "admin.board.data": "Data",
       "admin.board.gallery": "View in gallery",
       "admin.board.name": "Name",
-      "admin.board.url": "Board URL",
+      "admin.board.magmaId": "Magma board ID",
+      "admin.board.magmaIdHint": "The part after magma.com/d/ in the board link.",
+      "admin.board.format": "Image format",
       "admin.board.frequency": "Fetch frequency",
       "admin.board.followGlobal": "Use global ({schedule})",
       "admin.board.custom": "Custom",
@@ -618,6 +640,14 @@
       "admin.board.hiddenHint": "Still reachable by direct link.",
       "admin.board.sort": "Sort order",
       "admin.board.sortHint": "Breaks ties in save time; smaller first.",
+      "admin.board.more": "More settings",
+      "admin.board.moreHint": "fetch frequency, sync window, visibility, sort order",
+      "admin.guide.first": "No image fetched yet, cookie is ready",
+      "admin.guide.noCookie": "No image fetched yet, set up a valid cookie first",
+      "admin.guide.fetch": "Fetch one to test",
+      "admin.guide.cookie": "Set up cookie",
+      "admin.guide.saved": "First image saved, you can turn on scheduled fetch now",
+      "admin.guide.auto": "Turn on scheduled fetch",
       "admin.board.save": "Save",
       "admin.board.create": "Create board",
       "admin.board.saved": "Board settings saved",
@@ -652,12 +682,13 @@
       "admin.archive.empty": "No archive packages yet",
       "err.name_required": "Enter a board name",
       "err.name_too_long": "Board names can contain up to 60 characters",
-      "err.invalid_url": "Enter a valid HTTP or HTTPS URL.",
+      "err.invalid_magma_id": "Enter the board ID: letters, digits, - and _ only.",
+      "err.invalid_format": "Only JPG and PNG are supported.",
       "err.invalid_schedule": "Invalid schedule format",
       "err.invalid_window": "Start time must be before end time",
       "err.invalid_sort": "Sort order must be an integer from -100000 to 100000.",
       "err.board_busy": "A fetch is already running. Try again shortly.",
-      "err.no_url": "No board URL is configured",
+      "err.no_url": "No board ID is configured",
       "err.board_inactive": "This board is not available for fetching",
       "err.maintenance_busy": "An archive or deletion task is running. Try again shortly.",
       "err.board_save_failed": "Could not save the board",
@@ -815,7 +846,7 @@
       'fail.timeout': 'The magma server timed out',
       'fail.auth': 'Cookie has expired or is invalid, please update it',
       'fail.http': 'The magma server returned an unexpected status',
-      'fail.not_image': 'Got something other than an image, you may need to log in again',
+      'fail.not_image': 'Got something other than an image, check the board ID or update the cookie',
       'fail.too_large': 'Image exceeds the size limit',
       'fail.save': 'Downloaded, but saving to disk failed',
       'fail.other': 'Fetch failed',
@@ -830,7 +861,11 @@
       'reel.qPreview': 'HD',
       'reel.qOriginal': 'Original',
       'reel.loop': 'Loop playback',
+      'reel.loopOn': 'Loop playback on, restarts at end~',
+      'reel.loopOff': 'Loop playback off, stops at end~',
       'reel.timed': 'Play at real time intervals',
+      'reel.timedOn': 'Now playing at real time intervals~',
+      'reel.timedOff': 'Now equal time per frame, constant speed~',
 
       // ---- compare & video ----
       'lb.compare': 'Compare with previous image',
@@ -900,6 +935,7 @@
       'tile.view': 'View {time}',
       'tile.selectAt': 'Select {time}',
       'tile.download': 'Download original',
+      'tile.failed': 'Couldn’t load',
       'day.selectAll': 'Select this day',
       'day.selectAllGuest': 'Select this day (visitors: up to {n} image)|Select this day (visitors: up to {n} images)',
       'day.pageOfTotal': '{n} of {total} on this page',
@@ -970,6 +1006,7 @@
       'lb.next': 'Next image',
       'lb.nextTip': 'Next image (→)',
       'lb.panel': 'Image details',
+      'lb.blurry': 'HD image didn’t load, will retry once you’re back online~',
       'lbp.sizeTip': 'Choose size',
       'lbp.sizeLabel': 'Choose download size',
       'lbp.copy': 'Copy link',
@@ -1143,6 +1180,9 @@
       'net.online': 'Back online, yay!',
 
       // ---- server errors, by the code the API returns ----
+      'err.network': 'Network connection lost',
+      'err.timeout': 'The server took too long to respond',
+      'err.unavailable': 'The server is briefly unavailable',
       'err.board_not_found': 'Board not found',
       'err.auth_required': 'Admin login required',
       'err.too_many_attempts': 'Too many attempts, try again later',
@@ -1224,10 +1264,11 @@
 
   applyRoot();
   // The page is written in Chinese; in any other language it stays hidden until apply() relabels it, so it does not
-  // flash Chinese first. Should app.js never run, the page still shows once parsed.
+  // flash Chinese first. That happens as soon as the page is parsed, without waiting for a deferred app.js.
   if (lang !== 'zh') {
-    document.documentElement.classList.add('i18n-pending');
-    document.addEventListener('DOMContentLoaded', () => document.documentElement.classList.remove('i18n-pending'));
+    const root = document.documentElement;
+    root.classList.add('i18n-pending');
+    document.addEventListener('readystatechange', () => { if (root.classList.contains('i18n-pending')) apply(); });
   }
   window.i18n = {
     t, apply, set,

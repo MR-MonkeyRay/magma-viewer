@@ -41,7 +41,7 @@ docker compose -f deploy/compose/docker-compose.yml up -d
 ```
 
 1. 打开 `http://localhost:8080/admin`，使用管理员账号登录。
-2. 添加画板，填写 Magma 画板地址。
+2. 添加画板，填写画板 ID（画板链接 `https://magma.com/d/` 后面的部分），并选择图片格式（默认 JPG）。
 3. 保存 Cookie。
 4. 打开 `http://localhost:8080` 浏览图片。
 

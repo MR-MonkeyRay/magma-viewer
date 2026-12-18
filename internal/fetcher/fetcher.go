@@ -487,7 +487,7 @@ func sniffExt(f *os.File) (string, error) {
 	ct := http.DetectContentType(head[:n])
 	ext, ok := contentTypeExt[ct]
 	if !ok {
-		return "", fail(CodeNotImage, fmt.Errorf("response is %s, not an image (cookie expired or wrong url?)", ct))
+		return "", fail(CodeNotImage, fmt.Errorf("response is %s, not an image (cookie expired or wrong board ID?)", ct))
 	}
 	return ext, nil
 }

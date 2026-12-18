@@ -23,7 +23,16 @@
   let confirmPending = null;
   const setUnsavedGuard = (fn = () => false) => { unsavedGuard = fn; };
   const guardUnsaved = async () => !unsavedGuard() || await confirmDialog(t('admin.unsavedConfirm'));
-  const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const small = matchMedia('(max-width: 899px)'); // the board list and a board take turns instead of standing side by side
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const reducedMotion = () => motion.matches;
+  // The mascots blink through SMIL, which the reduced-motion CSS cannot reach.
+  function stillMascots() {
+    const sprite = $('#admin-sprite');
+    if (reducedMotion()) { sprite.pauseAnimations(); sprite.setCurrentTime(0); } else sprite.unpauseAnimations();
+  }
+  // A board's page link is taken as well as its ID.
+  const boardIdOf = (value) => /^(?:https?:\/\/)?(?:www\.)?magma\.com\/d\/([\w-]+)(?=[/?#]|$)/i.exec(value.trim())?.[1] || value.trim();
   const TOAST_ICON = { info: '#i-info', ok: '#i-ok', error: '#i-alert' };
   // The gallery toast, plus a separate live region because a node that was hidden is not reliably announced.
   function toast(message, kind = 'info') {
@@ -74,11 +83,15 @@
     let res;
     const writes = !!options.method && options.method !== 'GET';
     if (writes) overviewCache = null;
-    try { res = await fetch(path, { credentials: 'same-origin', ...options }); }
+    // A read left hanging by a lost connection ends with the usual retry message instead of loading forever.
+    const signal = !writes && AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined;
+    try { res = await fetch(path, { credentials: 'same-origin', signal, ...options }); }
     catch (error) { throw new Error(t('admin.loadFailed')); }
     // Drop again after the write lands, in case a read started meanwhile cached the old state.
     finally { if (writes) overviewCache = null; }
-    const body = await res.json().catch(() => ({}));
+    let body = {};
+    try { body = await res.json(); }
+    catch (error) { if (res.ok) throw new Error(t('admin.loadFailed')); } // cut off on the way: not an empty answer
     if (!res.ok) {
       const code = body.code || body.error?.code;
       const key = `err.${code}`;
@@ -163,6 +176,7 @@
     const data = context.overview || await getOverview(context.fresh);
     if (!context.isCurrent()) return;
     const boards = data.boards || [];
+    if (!context.actions.firstChild) context.actions.innerHTML = `<a class="btn ghost" href="#boards/new">${icon('i-plus')}<span>${esc(t('admin.board.new'))}</span></a>`;
     const cards = [
       ['admin.activeBoards', fmtNum(boards.filter((b) => b.lifecycle === 'active').length)],
       ['admin.images', fmtNum(boards.reduce((n, b) => n + b.count, 0))],
@@ -484,22 +498,27 @@
   }
   function renderBoardSettings(container, board, overview, context, onSaved) {
     const isNew = !board;
+    // The less common settings are folded away unless this board uses one of them.
+    const custom = !isNew && (board.schedule || validTime(board.sync_from) || validTime(board.sync_until) || board.hidden || board.sort);
     const clearButton = (name) => `<button type="button" class="icon-btn" data-clear="${name}" title="${esc(t('admin.board.clear'))}" aria-label="${esc(t('admin.board.clear'))}">${icon('i-close')}</button>`;
     container.innerHTML = `<form class="admin-form admin-fields admin-board-settings" novalidate>
       ${field(t('admin.board.name'), `<input id="board-name" name="name" required maxlength="60" autocomplete="off" aria-describedby="board-name-error"><p class="form-error" id="board-name-error" role="alert" hidden></p>`, 'board-name')}
-      ${field(t('admin.board.url'), `<input id="board-url" name="url" type="url" required placeholder="https://magma.com/…" aria-describedby="board-url-error"><p class="form-error" id="board-url-error" role="alert" hidden></p>`, 'board-url')}
+      ${field(t('admin.board.magmaId'), `<input id="board-magma_id" name="magma_id" required maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="board-magma_id-hint board-magma_id-error"><p class="admin-hint" id="board-magma_id-hint">${esc(t('admin.board.magmaIdHint'))}</p><p class="form-error" id="board-magma_id-error" role="alert" hidden></p>`, 'board-magma_id')}
+      ${field(t('admin.board.format'), seg('format', [['jpg', 'JPG'], ['png', 'PNG']], t('admin.board.format')))}
+      <details class="admin-more"${custom ? ' open' : ''}><summary>${icon('i-right')}<span>${esc(t('admin.board.more'))}</span><small>${esc(t('admin.board.moreHint'))}</small></summary>
       ${field(t('admin.board.frequency'), `${seg('schedule_mode', [['global', t('admin.board.followGlobal', { schedule: overview.schedule || '—' })], ['custom', t('admin.board.custom')]], t('admin.board.frequency'))}<input name="schedule" id="board-schedule-custom" placeholder="*/10 * * * * / @every 5m" aria-label="${esc(t('schedule.plan'))}" aria-describedby="board-schedule-error"><p class="form-error" id="board-schedule-error" role="alert" hidden></p>`)}
       ${field(t('admin.board.window'), `<div class="admin-window">${['sync_from', 'sync_until'].map((name) => `<div class="admin-window-end"><label class="admin-sublabel" for="board-${name}">${esc(t(name === 'sync_from' ? 'admin.board.start' : 'admin.board.end'))}</label><div class="admin-input-clear"><input id="board-${name}" name="${name}" type="datetime-local" step="1" aria-describedby="board-window-error board-window-hint">${clearButton(name)}</div></div>`).join('')}</div><p class="admin-hint" id="board-window-hint" aria-live="polite"></p><p class="form-error" id="board-window-error" role="alert" hidden></p>`)}
       ${field(t('admin.board.visible'), `<div class="admin-inline"><input id="board-visible" name="visible" type="checkbox" aria-describedby="board-visible-hint"><p class="admin-hint" id="board-visible-hint">${esc(t('admin.board.hiddenHint'))}</p></div>`, 'board-visible')}
       ${field(t('admin.board.sort'), `<div class="admin-inline"><input id="board-sort" name="sort" type="number" min="-100000" max="100000" step="1" required aria-describedby="board-sort-hint board-sort-error"><p class="admin-hint" id="board-sort-hint">${esc(t('admin.board.sortHint'))}</p></div><p class="form-error" id="board-sort-error" role="alert" hidden></p>`, 'board-sort')}
+      </details>
       <div class="admin-form-foot"><p class="form-error" id="board-save-error" role="alert" hidden></p><button type="submit" class="btn primary"><span class="spinner" aria-hidden="true"></span>${icon(isNew ? 'i-plus' : 'i-check')}<span>${esc(t(isNew ? 'admin.board.create' : 'admin.board.save'))}</span></button></div>
     </form>`;
     const form = $('form', container), f = form.elements, save = $('[type=submit]', form);
     let saving = false;
     let savedWindow;
-    const snapshot = () => JSON.stringify([f.name.value, f.url.value, f.schedule_mode.value, f.schedule.value, f.sync_from.value, f.sync_until.value, f.visible.checked, f.sort.value]);
+    const snapshot = () => JSON.stringify([f.name.value, f.magma_id.value, f.format.value, f.schedule_mode.value, f.schedule.value, f.sync_from.value, f.sync_until.value, f.visible.checked, f.sort.value]);
     function assign(value) {
-      f.name.value = value?.name || ''; f.url.value = value?.url || '';
+      f.name.value = value?.name || ''; f.magma_id.value = value?.magma_id || ''; f.format.value = value?.format || 'jpg';
       f.schedule_mode.value = value?.schedule ? 'custom' : 'global'; f.schedule.value = value?.schedule || '';
       f.sync_from.value = localDate(value?.sync_from); f.sync_until.value = localDate(value?.sync_until);
       savedWindow = Object.fromEntries(['sync_from', 'sync_until'].map((key) => [key, { local: f[key].value, original: value?.[key] }]));
@@ -516,6 +535,8 @@
     function fieldError(field, message) {
       const node = $(`#board-${field}-error`, form);
       node.textContent = message; node.hidden = !message;
+      const fold = node.closest('details');
+      if (fold) fold.open = true;
       const input = field === 'window' ? f.sync_from : f[field];
       if (field === 'schedule') { f.schedule_mode.value = 'custom'; update(); }
       if (input) { input.setAttribute('aria-invalid', 'true'); input.focus(); }
@@ -535,22 +556,24 @@
       save.disabled = saving || (!isNew && !dirty());
     }
     form.addEventListener('input', () => { clearErrors(); update(); });
-    form.addEventListener('change', () => { clearErrors(); update(); });
+    form.addEventListener('change', (event) => {
+      if (event.target === f.magma_id) f.magma_id.value = boardIdOf(f.magma_id.value);
+      clearErrors(); update();
+    });
     form.querySelectorAll('[data-clear]').forEach((button) => button.addEventListener('click', () => { f[button.dataset.clear].value = ''; clearErrors(); update(); }));
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       if (save.disabled) return;
       clearErrors();
-      const name = f.name.value.trim(), url = f.url.value.trim();
+      const name = f.name.value.trim(), magmaId = boardIdOf(f.magma_id.value);
       if (!name || [...name].length > 60) return fieldError('name', t(!name ? 'err.name_required' : 'err.name_too_long'));
-      try { const parsed = new URL(url); if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) throw new Error(); }
-      catch { return fieldError('url', t('err.invalid_url')); }
+      if (!/^[\w-]{1,64}$/.test(magmaId)) return fieldError('magma_id', t('err.invalid_magma_id'));
       if (f.schedule_mode.value === 'custom' && !f.schedule.value.trim()) return fieldError('schedule', t('err.invalid_schedule'));
       const from = windowValue('sync_from'), until = windowValue('sync_until');
       if (f.sync_from.validity.badInput || f.sync_until.validity.badInput || (from && until && new Date(from) >= new Date(until))) return fieldError('window', t('err.invalid_window'));
       const sort = Number(f.sort.value);
       if (!f.sort.value || !Number.isInteger(sort) || sort < -100000 || sort > 100000) return fieldError('sort', t('err.invalid_sort'));
-      const payload = { name, url, schedule: f.schedule_mode.value === 'custom' ? f.schedule.value.trim() : '', sync_from: from, sync_until: until, hidden: !f.visible.checked, sort };
+      const payload = { name, magma_id: magmaId, format: f.format.value, schedule: f.schedule_mode.value === 'custom' ? f.schedule.value.trim() : '', sync_from: from, sync_until: until, hidden: !f.visible.checked, sort };
       saving = true; busy(save, true);
       const controls = [...form.elements]; controls.forEach((input) => { input.disabled = true; });
       try {
@@ -561,7 +584,7 @@
         await onSaved(result, isNew);
       } catch (error) {
         if (context.isCurrent()) {
-          const field = ({ name_required: 'name', name_too_long: 'name', invalid_url: 'url', invalid_schedule: 'schedule', invalid_window: 'window', invalid_sort: 'sort' })[error.code] || 'save';
+          const field = ({ name_required: 'name', name_too_long: 'name', invalid_magma_id: 'magma_id', invalid_schedule: 'schedule', invalid_window: 'window', invalid_sort: 'sort' })[error.code] || 'save';
           // Restore controls before focusing the rejected field.
           controls.forEach((input) => { input.disabled = false; });
           fieldError(field, error.message);
@@ -571,16 +594,16 @@
     update();
     return { dirty: () => saving || dirty() };
   }
-  function renderBoardCookie(container, board, context) {
+  function renderBoardCookie(container, board, context, onSaved) {
     let cookie = board.cookie || {}, token = board.token, saving = false;
     container.innerHTML = `<section class="admin-panel admin-board-cookie"><h2>${esc(t('admin.cookie'))}</h2><form class="admin-form admin-fields" novalidate>
       ${field(t('admin.board.cookieMode'), `${seg('cookie_mode', [['shared', t('admin.board.cookieShared')], ['override', t('admin.board.cookieOverride')]], t('admin.board.cookieMode'))}<dl class="stats" id="board-cookie-state"></dl>`)}
       <div id="board-cookie-entry">${field(t('cookie.field'), `<textarea id="board-cookie" name="cookie" class="admin-cookie" rows="4" maxlength="8192" autocomplete="off" spellcheck="false" aria-describedby="board-cookie-error board-cookie-hint"></textarea><p class="admin-hint" id="board-cookie-hint">${esc(t('cookie.hint'))}</p>`, 'board-cookie')}
-      <div class="admin-form-foot"><button type="submit" class="btn primary">${icon('i-check')}<span>${esc(t('admin.board.save'))}</span></button></div></div><p class="form-error" id="board-cookie-error" role="alert" hidden></p></form></section>`;
+      <div class="admin-form-foot"><button type="submit" class="btn primary"><span class="spinner" aria-hidden="true"></span>${icon('i-check')}<span>${esc(t('admin.board.save'))}</span></button></div></div><p class="form-error" id="board-cookie-error" role="alert" hidden></p></form></section>`;
     const form = $('form', container), input = form.elements.cookie, mode = form.elements.cookie_mode, error = $('#board-cookie-error', container);
     const path = `/api/cookie?board=${encodeURIComponent(board.id)}`;
     const save = $('[type=submit]', form);
-    const updateSave = () => { save.disabled = saving || mode.value !== 'override' || !input.value.trim(); };
+    const updateSave = () => { save.disabled = saving || mode.value !== 'override' || !input.value.trim(); save.classList.toggle('loading', saving); };
     mode.value = cookie.source === 'board' ? 'override' : 'shared';
     function paint() {
       $('#board-cookie-state', container).innerHTML = stat('cookie.label', t(`admin.board.cookieSource.${cookie.source || 'none'}`)) + stat('admin.board.cookieUpdated', dateTime(cookie.updated)) + tokenRow(token);
@@ -591,11 +614,12 @@
     async function update(remove) {
       if (saving || !context.isCurrent()) return;
       if (!remove && (mode.value !== 'override' || !input.value.trim())) { showCookieError(t('err.invalid_cookie')); input.focus(); return; }
-      saving = true; [...form.elements].forEach((node) => { node.disabled = true; }); showCookieError('');
+      saving = true; [...form.elements].forEach((node) => { node.disabled = true; }); updateSave(); showCookieError('');
       try {
         const data = await api(path, remove ? { method: 'DELETE' } : json('PUT', { cookie: input.value.trim() }));
         if (!context.isCurrent()) return;
         cookie = data; token = data.token; input.value = ''; mode.value = cookie.source === 'board' ? 'override' : 'shared'; paint();
+        onSaved(data);
         toast(t(remove ? 'admin.board.cookieCleared' : 'cookie.saved'), 'ok');
       } catch (err) { if (context.isCurrent()) { showCookieError(err.message); mode.value = cookie.source === 'board' ? 'override' : 'shared'; paint(); } }
       finally { saving = false; [...form.elements].forEach((node) => { node.disabled = false; }); updateSave(); }
@@ -615,13 +639,13 @@
     form.addEventListener('submit', (event) => { event.preventDefault(); update(false); });
     input.addEventListener('input', () => { showCookieError(''); updateSave(); });
     paint();
-    return { dirty: () => saving || !!input.value || (mode.value === 'override' && cookie.source !== 'board') };
+    return { dirty: () => saving || !!input.value.trim() };
   }
   async function renderBoards(container, route, context) {
     let [data, overview] = await Promise.all([api('/api/admin/boards'), getOverview()]);
     if (!context.isCurrent()) return;
     let items = data.items || [], others = data.others || [];
-    if (!route.id && items.length && !matchMedia('(max-width: 899px)').matches) {
+    if (!route.id && items.length && !small.matches) {
       history.replaceState(history.state, '', boardURL(items[0].id));
       await renderRoute(undefined, context.focusHeading); return;
     }
@@ -652,13 +676,44 @@
       const header = el('header', { className: 'admin-board-header' });
       const tabs = el('nav', { className: 'admin-board-tabs', 'aria-label': t('admin.board.tabs') });
       const content = el('div');
-      detail.append(header, tabs, content);
+      const guide = el('div', { className: 'admin-guide', role: 'status', hidden: true });
+      detail.append(header, guide, tabs, content);
       const tab = route.tab || 'settings';
       tabs.innerHTML = ['settings', 'history', 'data'].map((key) => `<a href="${boardURL(board.id, key)}" ${key === tab ? 'aria-current="page"' : ''}>${esc(t(`admin.board.${key}`))}</a>`).join('');
-      let headerBusy = false, headerSignature = '';
+      let headerBusy = false, headerSignature = '', guideSignature = '', guideError = '', cookieRefused = false, reloadHistory = null;
       const dataStats = () => stat('admin.images', fmtNum(board.count)) + stat('admin.originalBytes', bytes(board.bytes)) + stat('admin.latest', dateTime(board.latest)) + stat('admin.board.createdAt', dateTime(board.created)) + stat('admin.board.id', board.id);
       const locked = () => !!overview.maintenance || [...items, ...others].some((item) => operationRunning(item.operation));
+      // A new board is paused and empty: try one fetch first, then let the schedule take over.
+      function paintGuide() {
+        const { cookie, token } = board;
+        const past = (time) => validTime(time) && new Date(time) <= new Date();
+        const ready = !!cookie && cookie.source !== 'none' && !(token && past(token.expires)) && !cookieRefused;
+        // Nothing to suggest while the board is archived or deleted, once its period is over, or while it waits to start.
+        const over = past(board.sync_until) || !items.some((item) => item.id === board.id);
+        const step = over ? '' : !board.count ? (!ready ? 'noCookie' : board.state === 'pending' ? '' : 'first') : board.count === 1 && board.paused ? 'saved' : '';
+        // A cookie of the board's own is what counts for it, not the shared one.
+        const own = cookie?.source === 'board';
+        const signature = JSON.stringify([step, own, headerBusy, guideError]);
+        if (signature === guideSignature) return;
+        guideSignature = signature;
+        const focused = guide.contains(document.activeElement);
+        guide.hidden = !step;
+        if (!step) { guide.innerHTML = ''; if (focused) $('[aria-current]', tabs)?.focus({ preventScroll: true }); return; }
+        const kind = step === 'saved' ? 'schedule' : 'fetch';
+        // Not disabled while it works, which would drop the keyboard focus; headerAction ignores a second press.
+        const action = step === 'noCookie' ? `<a class="btn primary" href="${own ? boardURL(board.id, 'settings') : '#cookie'}"><span>${esc(t('admin.guide.cookie'))}</span></a>`
+          : `<button type="button" class="btn primary${headerBusy === kind ? ' loading' : ''}" aria-busy="${headerBusy === kind}"><span class="spinner" aria-hidden="true"></span>${icon(kind === 'fetch' ? 'i-refresh' : 'i-check')}<span>${esc(t(kind === 'fetch' ? 'admin.guide.fetch' : 'admin.guide.auto'))}</span></button>`;
+        guide.innerHTML = `<div><p>${esc(t(`admin.guide.${step}`))}</p>${guideError && step !== 'saved' ? `<p class="form-error">${esc(guideError)}</p>` : ''}</div>${action}`;
+        $('button', guide)?.addEventListener('click', () => headerAction(kind));
+        if (own && tab === 'settings') $('a', guide)?.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation(); // the page's own link handler would open the tab afresh
+          $('#board-cookie', content).focus();
+        });
+        if (focused) $('.btn', guide).focus({ preventScroll: true });
+      }
       function paintHeader() {
+        paintGuide();
         const signature = JSON.stringify([board.name, board.state, board.paused, headerBusy]);
         if (signature === headerSignature) return;
         headerSignature = signature;
@@ -682,31 +737,47 @@
       async function headerAction(kind) {
         if (headerBusy) return;
         headerBusy = kind; paintHeader();
+        let result;
         try {
-          const result = await api(`/api/${kind}?board=${encodeURIComponent(board.id)}`, kind === 'schedule' ? json('POST', { paused: !board.paused }) : { method: 'POST' });
+          result = await api(`/api/${kind}?board=${encodeURIComponent(board.id)}`, kind === 'schedule' ? json('POST', { paused: !board.paused }) : { method: 'POST' });
           if (!context.isCurrent()) return;
-          if (kind === 'schedule') { board = { ...board, ...result.board }; toast(t(board.paused ? 'schedule.pausedToast' : 'schedule.resumedToast'), 'ok'); }
+          if (result.board) board = { ...board, ...result.board };
+          if (kind === 'schedule') toast(t(board.paused ? 'schedule.pausedToast' : 'schedule.resumedToast'), 'ok');
           else {
             const fetch = result.fetch || {};
-            toast(fetch.result === 'saved' ? t('fetch.saved') : fetch.result === 'unchanged' ? t('fetch.unchanged') : t('fetch.failed', { msg: fetch.message || t(`fail.${fetch.code || 'other'}`) }), fetch.result === 'error' ? 'error' : 'ok');
+            guideError = ['saved', 'unchanged'].includes(fetch.result) ? '' : t('fetch.failed', { msg: fetch.message || t(`fail.${fetch.code || 'other'}`) });
+            cookieRefused = fetch.code === 'auth';
+            toast(guideError || t(`fetch.${fetch.result}`), guideError ? 'error' : 'ok');
+            if (reloadHistory) await reloadHistory(); // before the guide offers its next step, which waits for this one
           }
           await refresh();
-        } catch (err) { if (context.isCurrent()) toast(err.message, 'error'); }
+        } catch (err) {
+          if (!context.isCurrent()) return;
+          if (kind === 'fetch' && !result) guideError = err.message;
+          toast(err.message, 'error');
+        }
         finally { headerBusy = false; if (context.isCurrent()) paintHeader(); }
       }
       paintHeader();
       if (tab === 'settings') {
         const settings = el('div'), cookies = el('div'); content.append(settings, cookies);
-        const editor = renderBoardSettings(settings, board, overview, context, async (result) => { board = { ...board, ...result }; paintHeader(); await refresh(); });
-        const cookieEditor = renderBoardCookie(cookies, board, context);
+        const editor = renderBoardSettings(settings, board, overview, context, async (result) => { board = { ...board, ...result }; guideError = ''; cookieRefused = false; paintHeader(); await refresh(); });
+        const cookieEditor = renderBoardCookie(cookies, board, context, (data) => { board = { ...board, cookie: data, token: data.token }; guideError = ''; cookieRefused = false; paintGuide(); });
         setUnsavedGuard(() => editor.dirty() || cookieEditor.dirty());
       } else if (tab === 'history') {
+        let request = 0;
         const load = async () => {
-          loading(content);
-          try { const result = await api(`/api/admin/history?board=${encodeURIComponent(board.id)}`); if (context.isCurrent()) content.innerHTML = historyHTML(result.items || [], false); }
-          catch (err) { if (context.isCurrent()) showError(content, err, load); }
+          const seq = ++request;
+          const result = await api(`/api/admin/history?board=${encodeURIComponent(board.id)}`);
+          if (context.isCurrent() && seq === request) content.innerHTML = historyHTML(result.items || [], false);
         };
-        await load();
+        const show = async () => {
+          loading(content);
+          const seq = request + 1;
+          try { await load(); } catch (err) { if (context.isCurrent() && seq === request) showError(content, err, show); }
+        };
+        reloadHistory = load; // a fetch started from the header adds a record
+        await show();
       } else if (tab === 'data') {
         content.innerHTML = `<section class="admin-panel">${stats(dataStats())}<a class="btn ghost" href="/download/all?board=${encodeURIComponent(board.id)}" download>${icon('i-download')}<span>${esc(t('admin.board.downloadAll'))}</span></a></section><section class="admin-panel admin-danger"><h2>${esc(t('admin.board.danger'))}</h2><div class="admin-danger-row"><p class="admin-hint">${esc(t('admin.board.archiveHint'))}</p><button type="button" class="btn ghost danger" data-maintenance="archive">${esc(t('admin.board.archive'))}</button></div><div class="admin-danger-row"><p class="admin-hint">${esc(t('admin.board.deleteHint'))}</p><button type="button" class="btn ghost danger" data-maintenance="delete">${esc(t('admin.board.delete'))}</button></div><div id="board-operation" aria-live="polite"></div><p class="form-error" id="board-operation-error" role="alert" hidden></p></section>`;
         $('.stats', content).id = 'board-data-stats';
@@ -816,7 +887,7 @@
   function renderNav(page) {
     const nav = $('#admin-nav');
     nav.replaceChildren(...Object.entries(PAGES).map(([key, value]) => el('a', { href: `#${key}`, ...(key === page ? { 'aria-current': 'page' } : {}), textContent: t(value.title) })));
-    if (matchMedia('(max-width: 899px)').matches) $('[aria-current="page"]', nav)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (small.matches) $('[aria-current="page"]', nav)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   async function renderRoute(overview, focusHeading = false) {
     if (!state.admin) return;
@@ -894,7 +965,10 @@
   async function navigate(hash) {
     const next = parseRoute(hash).hash;
     if (next === state.route || !await guardUnsaved() || !state.admin) return;
+    const [from, to] = [parseRoute(state.route), parseRoute(next)];
     history.pushState({ ...history.state, mvAdminIndex: ++historyIndex }, '', next);
+    // Another page starts at its top; on small screens a board opens over the list and does too.
+    if (from.page !== to.page || (from.id !== to.id && small.matches)) window.scrollTo(0, 0);
     await renderRoute(undefined, true);
   }
   document.addEventListener('click', async (event) => {
@@ -1022,6 +1096,8 @@
     }
   }
   i18n.apply();
+  stillMascots();
+  motion.addEventListener('change', stillMascots);
   renderTheme();
   boot();
 })();

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -91,6 +92,49 @@ func (s Settings) validateSync() error {
 		return InvalidError{"invalid_window", "同步开始时间必须早于结束时间"}
 	}
 	return nil
+}
+
+var (
+	magmaID = regexp.MustCompile(`^[\w-]{1,64}$`)
+	// magmaURL matches a board's page link or its rendered image.
+	magmaURL = regexp.MustCompile(`^https://magma\.com/(?:d/([\w-]{1,64})|api/render/([\w-]{1,64})/(jpg|png))/?$`)
+)
+
+// RenderURL returns the address of a Magma board's image; format defaults to jpg.
+func RenderURL(id, format string) (string, error) {
+	id = strings.TrimSpace(id)
+	if !magmaID.MatchString(id) {
+		return "", InvalidError{"invalid_magma_id", "画板 ID 只能包含字母、数字、- 和 _"}
+	}
+	switch format {
+	case "":
+		format = "jpg"
+	case "jpg", "png":
+	default:
+		return "", InvalidError{"invalid_format", "图片格式只支持 JPG 或 PNG"}
+	}
+	return "https://magma.com/api/render/" + id + "/" + format, nil
+}
+
+// parseMagmaURL returns empty strings for an address RenderURL cannot produce.
+func parseMagmaURL(u string) (id, format string) {
+	m := magmaURL.FindStringSubmatch(u)
+	if m == nil {
+		return "", ""
+	}
+	if m[1] != "" {
+		return m[1], "jpg"
+	}
+	return m[2], m[3]
+}
+
+// canonicalURL replaces a page link, which only returns HTML, with the board's
+// image. Other addresses are kept.
+func canonicalURL(u string) string {
+	if id, format := parseMagmaURL(u); id != "" {
+		u, _ = RenderURL(id, format)
+	}
+	return u
 }
 
 func (b Board) InWindow(now time.Time) bool {

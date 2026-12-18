@@ -274,6 +274,16 @@ func TestOpenSeedsLegacyURL(t *testing.T) {
 	}
 }
 
+func TestOpenReplacesLegacyPageLink(t *testing.T) {
+	r, err := Open(t.TempDir(), " https://magma.com/d/PVdKP7mn8r ", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := r.Board(LegacyID); b.URL != "https://magma.com/api/render/PVdKP7mn8r/jpg" {
+		t.Fatalf("seeded URL = %q", b.URL)
+	}
+}
+
 func TestOpenExistingRegistryDoesNotMigrate(t *testing.T) {
 	root := t.TempDir()
 	want := testState()

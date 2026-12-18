@@ -155,7 +155,7 @@ func TestAdminOverviewCache(t *testing.T) {
 	if second := overview().Body.String(); second != first {
 		t.Fatalf("cache hit changed body:\n%s\n%s", first, second)
 	}
-	request(http.MethodPut, "/api/admin/boards/"+b.ID, `{"name":"Renamed","url":"http://example.invalid/updated"}`)
+	request(http.MethodPut, "/api/admin/boards/"+b.ID, `{"name":"Renamed","magma_id":"updated"}`)
 	var got struct {
 		Boards  []board.Summary `json:"boards"`
 		Version string          `json:"version"`
@@ -220,25 +220,38 @@ func TestBoardsVisibilityAndAdminCRUD(t *testing.T) {
 		t.Fatalf("admin boards: %v", admin)
 	}
 
-	r := sendJSON(t, http.MethodPost, srv.URL+"/api/admin/boards", `{"name":"New","url":"http://example.invalid/new"}`, c)
+	r := sendJSON(t, http.MethodPost, srv.URL+"/api/admin/boards", `{"name":"New","magma_id":"new"}`, c)
 	created := decode(t, r)
-	if r.StatusCode != http.StatusCreated || created["paused"] != true {
+	if r.StatusCode != http.StatusCreated || created["paused"] != true || created["magma_id"] != "new" || created["format"] != "jpg" {
 		t.Fatalf("create: %s %v", r.Status, created)
 	}
 	id := created["id"].(string)
-	r = sendJSON(t, http.MethodPost, srv.URL+"/api/admin/boards", `{"name":"","url":"bad"}`, c)
+	r = sendJSON(t, http.MethodPost, srv.URL+"/api/admin/boards", `{"name":"","magma_id":"new"}`, c)
 	if body := decode(t, r); r.StatusCode != http.StatusBadRequest || body["code"] != "name_required" {
 		t.Fatalf("invalid create: %s %v", r.Status, body)
 	}
-	r = sendJSON(t, http.MethodPost, srv.URL+"/api/admin/boards", `{"name":"x","url":"http://example.invalid","padding":"`+strings.Repeat("x", 17<<10)+`"}`, c)
+	r = sendJSON(t, http.MethodPost, srv.URL+"/api/admin/boards", `{"name":"x","magma_id":"x","padding":"`+strings.Repeat("x", 17<<10)+`"}`, c)
 	if body := decode(t, r); r.StatusCode != http.StatusBadRequest || body["code"] != "bad_request" {
 		t.Fatalf("oversized create: %s %v", r.Status, body)
 	}
-	r = sendJSON(t, http.MethodPut, srv.URL+"/api/admin/boards/"+id, `{"name":"Renamed","url":"http://example.invalid/new"}`, c)
-	if body := decode(t, r); r.StatusCode != http.StatusOK || body["name"] != "Renamed" {
+	for body, code := range map[string]string{
+		`{"name":"x","url":"https://example.invalid/x.jpg"}`: "invalid_magma_id",
+		`{"name":"x","magma_id":"https://magma.com/d/new"}`:  "invalid_magma_id",
+		`{"name":"x","magma_id":"new","format":"gif"}`:       "invalid_format",
+	} {
+		r = sendJSON(t, http.MethodPost, srv.URL+"/api/admin/boards", body, c)
+		if got := decode(t, r); r.StatusCode != http.StatusBadRequest || got["code"] != code {
+			t.Fatalf("create %s: %s %v, want %s", body, r.Status, got, code)
+		}
+	}
+	r = sendJSON(t, http.MethodPut, srv.URL+"/api/admin/boards/"+id, `{"name":"Renamed","magma_id":"new","format":"png","url":"https://example.invalid/x.jpg"}`, c)
+	if body := decode(t, r); r.StatusCode != http.StatusOK || body["name"] != "Renamed" || body["format"] != "png" {
 		t.Fatalf("update: %s %v", r.Status, body)
 	}
-	r = sendJSON(t, http.MethodPut, srv.URL+"/api/admin/boards/missing", `{"name":"X","url":"http://example.invalid/x"}`, c)
+	if b, _ := boards.Board(id); b.URL != "https://magma.com/api/render/new/png" {
+		t.Fatalf("saved URL = %q", b.URL)
+	}
+	r = sendJSON(t, http.MethodPut, srv.URL+"/api/admin/boards/missing", `{"name":"X","magma_id":"x"}`, c)
 	if body := decode(t, r); r.StatusCode != http.StatusNotFound || body["code"] != "board_not_found" {
 		t.Fatalf("missing update: %s %v", r.Status, body)
 	}
@@ -334,7 +347,7 @@ func TestAdminBoardSyncTimeJSONContract(t *testing.T) {
 		from  = "2026-11-01T01:02:03Z"
 		until = "2026-12-01T04:05:06Z"
 	)
-	base := `"name":"Window","url":"http://example.invalid/window"`
+	base := `"name":"Window","magma_id":"window"`
 	assertUnbounded := func(id string, body map[string]any) {
 		t.Helper()
 		if _, ok := body["sync_from"]; ok {
@@ -733,7 +746,7 @@ func TestBoardAdminSelectionAndCrossOrigin(t *testing.T) {
 	if body["schedule"] != settings.Schedule || body["board"].(map[string]any)["id"] != a.ID {
 		t.Fatalf("status: %v", body)
 	}
-	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/admin/boards", strings.NewReader(`{"name":"Cross","url":"http://example.invalid"}`))
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/admin/boards", strings.NewReader(`{"name":"Cross","magma_id":"cross"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	req.AddCookie(c)

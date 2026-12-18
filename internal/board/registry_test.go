@@ -130,6 +130,22 @@ func TestCreateUpdateAndReload(t *testing.T) {
 	}
 }
 
+func TestLoadReplacesPageLink(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "boards.json")
+	st := testState()
+	st.Boards[0].URL = "https://magma.com/d/PVdKP7mn8r"
+	if _, err := Create(path, st); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := r.Board(LegacyID); b.URL != "https://magma.com/api/render/PVdKP7mn8r/jpg" {
+		t.Fatalf("loaded URL = %q", b.URL)
+	}
+}
+
 func TestUpdateFailuresKeepMemoryAndDiskUnchanged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "boards.json")
 	r, err := Create(path, testState())

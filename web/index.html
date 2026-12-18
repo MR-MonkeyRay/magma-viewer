@@ -179,7 +179,7 @@
       </div>
     </div>
     <aside class="now-card">
-      <p class="now-state"><span class="now-badge" id="now-badge">最新</span><span class="now-ago" id="now-ago"></span><button type="button" class="linkish now-back" id="now-back" hidden><svg><use href="#i-right"/></svg><span data-i18n="now.back">回到最新</span></button></p>
+      <p class="now-state"><span class="now-badge" id="now-badge">最新</span><span class="now-day" id="now-day"></span><span class="now-ago" id="now-ago"></span><button type="button" class="linkish now-back" id="now-back" hidden><svg><use href="#i-right"/></svg><span data-i18n="now.back">回到最新</span></button></p>
       <button type="button" class="linkish now-more" id="now-more" aria-expanded="false" aria-controls="now-facts task"><span data-i18n="now.more">更多</span><svg aria-hidden="true"><use href="#i-down"/></svg></button>
       <p class="now-date" id="now-date"></p>
       <time class="now-clock" id="now-time"></time>
@@ -340,6 +340,7 @@
       <p class="lbp-date" id="lbp-date"></p>
       <p class="lbp-time" id="lbp-time"></p>
       <p class="lbp-ago" id="lbp-ago"></p>
+      <button type="button" class="lbp-close" id="lbp-close"><span data-i18n="now.less">收起</span><svg aria-hidden="true"><use href="#i-down"/></svg></button>
     </div>
     <div class="lbp-dl">
       <a class="btn primary" id="lbp-download" href="#" download><svg><use href="#i-download"/></svg><span data-i18n="lb.download">下载原图</span></a>
@@ -348,6 +349,7 @@
         <span class="menu" id="lbp-size-menu" role="menu" hidden></span>
       </span>
     </div>
+    <p class="lbp-line" id="lbp-line"></p>
     <dl class="lbp-grid" id="lbp-grid"></dl>
     <div class="lbp-block">
       <p class="lbp-label" data-i18n="lbp.copy">复制链接</p>
@@ -464,6 +466,6 @@
   </div>
 </dialog>
 
-<script src="app.js"></script>
+<script src="app.js" defer></script>
 </body>
 </html>
