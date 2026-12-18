@@ -128,6 +128,15 @@ func parseMagmaURL(u string) (id, format string) {
 	return m[2], m[3]
 }
 
+// canonicalURL replaces a page link, which only returns HTML, with the board's
+// image. Other addresses are kept.
+func canonicalURL(u string) string {
+	if id, format := parseMagmaURL(u); id != "" {
+		u, _ = RenderURL(id, format)
+	}
+	return u
+}
+
 func (b Board) InWindow(now time.Time) bool {
 	return (b.SyncFrom.IsZero() || !now.Before(b.SyncFrom)) &&
 		(b.SyncUntil.IsZero() || now.Before(b.SyncUntil))

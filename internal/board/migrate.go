@@ -99,7 +99,7 @@ func Open(root, legacyURL string, now time.Time) (*Registry, error) {
 	st.LegacyBoardID = LegacyID
 	st.Boards = []Board{{
 		ID:        LegacyID,
-		Settings:  Settings{Name: "默认画板", URL: strings.TrimSpace(legacyURL)},
+		Settings:  Settings{Name: "默认画板", URL: canonicalURL(strings.TrimSpace(legacyURL))},
 		Lifecycle: Active,
 		Created:   now.UTC(),
 	}}

@@ -41,7 +41,11 @@ func Load(path string) (*Registry, error) {
 	if err := validate(st); err != nil {
 		return nil, fmt.Errorf("load %s: %w", path, err)
 	}
-	return &Registry{path: path, st: clone(st)}, nil
+	st = clone(st)
+	for i := range st.Boards {
+		st.Boards[i].URL = canonicalURL(st.Boards[i].URL)
+	}
+	return &Registry{path: path, st: st}, nil
 }
 
 // Create writes initial state and refuses to replace an existing registry.
