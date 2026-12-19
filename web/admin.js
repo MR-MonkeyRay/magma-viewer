@@ -26,10 +26,91 @@
   const small = matchMedia('(max-width: 899px)'); // the board list and a board take turns instead of standing side by side
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const reducedMotion = () => motion.matches;
+  const TAB_ORDER = ['settings', 'history', 'data'];
+  let prevRoute = null;
+  let lastTabRect = null;
+  let navSlider = null;
   // The mascots blink through SMIL, which the reduced-motion CSS cannot reach.
   function stillMascots() {
     const sprite = $('#admin-sprite');
     if (reducedMotion()) { sprite.pauseAnimations(); sprite.setCurrentTime(0); } else sprite.unpauseAnimations();
+  }
+  // Sliding background/underline indicator; CSS handles transitions and reduced-motion.
+  function createSlider(container, { className, insetX = 0, horizontalOnly = false } = {}) {
+    const bar = el('i', { className, 'aria-hidden': 'true', hidden: true });
+    container.prepend(bar);
+    let targetEl = null, sized = false;
+    const set = (x, y, w, h) => {
+      bar.style.left = `${x}px`; bar.style.width = `${w}px`;
+      if (!horizontalOnly) { bar.style.top = `${y}px`; bar.style.height = `${h}px`; }
+      bar.hidden = false; container.classList.add('has-indicator');
+    };
+    function move(target, animate = true, from = null) {
+      targetEl = target;
+      const w = target && container.contains(target) ? Math.max(0, target.offsetWidth - insetX * 2) : 0;
+      const h = target ? target.offsetHeight : 0;
+      if (!w || !h) { bar.hidden = true; container.classList.remove('has-indicator'); return; }
+      const x = target.offsetLeft + insetX, y = target.offsetTop;
+      if (!animate && !bar.hidden && bar.style.left === `${x}px` && bar.style.width === `${w}px`
+        && (horizontalOnly || (bar.style.top === `${y}px` && bar.style.height === `${h}px`))) return;
+      if (from) { bar.classList.remove('moving'); set(from.x, y, from.w, h); void bar.offsetWidth; }
+      bar.classList.toggle('moving', animate && (!!from || !bar.hidden));
+      set(x, y, w, h);
+    }
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (sized) move(targetEl, false); sized = true; }) : null;
+    ro?.observe(container);
+    return {
+      move, sync: () => move(targetEl, false), destroy: () => ro?.disconnect(),
+      reset() { targetEl = null; bar.hidden = true; bar.classList.remove('moving'); container.classList.remove('has-indicator'); },
+    };
+  }
+  function wireSegs(root, context) {
+    const syncs = [...root.querySelectorAll('.admin-seg')].map((group) => {
+      const slider = createSlider(group, { className: 'admin-seg-indicator' });
+      const sync = (animate = false) => slider.move($('input:checked', group)?.closest('label') || null, animate);
+      group.addEventListener('change', () => sync(true));
+      context.onCleanup(slider.destroy);
+      return sync;
+    });
+    return (animate = false) => syncs.forEach((fn) => fn(animate));
+  }
+  function flashSaved(button) {
+    if (reducedMotion() || !button || !button.isConnected) return;
+    button.classList.remove('admin-saved');
+    void button.offsetWidth;
+    button.onanimationend = (e) => { if (e.target === button) { button.classList.remove('admin-saved'); button.onanimationend = null; } };
+    button.classList.add('admin-saved');
+  }
+  // Count pure-integer overview cards up once; screen readers keep the final value in .sr-only.
+  function animateCardCounts(container, context) {
+    if (reducedMotion()) return;
+    const entries = [];
+    container.querySelectorAll('.admin-card dd').forEach((dd) => {
+      const first = dd.firstChild;
+      const m = first?.nodeType === Node.TEXT_NODE && /^(\d{1,3}(?:,\d{3})*|\d+)(\s*[A-Za-z%]+)?$/.exec(first.nodeValue.trim());
+      const target = m ? Number(m[1].replaceAll(',', '')) : 0;
+      if (!Number.isSafeInteger(target) || target <= 0) return;
+      const finalText = first.nodeValue, unit = m[2] || '';
+      const sr = el('span', { className: 'sr-only', textContent: finalText });
+      const live = el('span', { 'aria-hidden': 'true', textContent: fmtNum(0) + unit });
+      dd.insertBefore(sr, first); dd.insertBefore(live, first); first.remove();
+      entries.push({ dd, sr, live, finalText, target, unit, shown: 0 });
+    });
+    if (!entries.length) return;
+    let raf = 0;
+    const start = performance.now();
+    const finish = () => {
+      cancelAnimationFrame(raf);
+      entries.forEach(({ dd, sr, live, finalText }) => { if (sr.isConnected) { dd.insertBefore(document.createTextNode(finalText), sr); sr.remove(); live.remove(); } });
+    };
+    const removeCleanup = context.onCleanup(finish);
+    const step = (now) => {
+      const p = Math.min(1, (now - start) / 380);
+      if (p >= 1 || !context.isCurrent()) { removeCleanup(); finish(); return; }
+      entries.forEach((e) => { const v = Math.round(e.target * (1 - (1 - p) ** 3)); if (v !== e.shown) { e.shown = v; e.live.textContent = fmtNum(v) + e.unit; } });
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
   }
   // A board's page link is taken as well as its ID.
   const boardIdOf = (value) => /^(?:https?:\/\/)?(?:www\.)?magma\.com\/d\/([\w-]+)(?=[/?#]|$)/i.exec(value.trim())?.[1] || value.trim();
@@ -184,7 +265,9 @@
       ['admin.archiveCount', fmtNum(data.archives?.count), bytes(data.archives?.bytes)],
       ['admin.freeDisk', data.disk ? bytes(data.disk.free) : t('admin.unknown')],
     ];
+    if (context.fresh) container.classList.add('admin-no-enter');
     container.innerHTML = `<div class="admin-cards">${cards.map(([key, value, sub]) => `<dl class="admin-card"><dt>${esc(t(key))}</dt><dd>${esc(value)}${sub ? `<small>${esc(sub)}</small>` : ''}</dd></dl>`).join('')}</div>`;
+    if (!context.fresh && !context.static) animateCardCounts(container, context);
     const table = boards.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr>${['admin.boardName', 'admin.state', 'admin.images', 'admin.latest', 'admin.nextRun'].map((k) => `<th scope="col">${esc(t(k))}</th>`).join('')}</tr></thead><tbody>${boards.map((b) => `<tr><td><a href="#boards/${encodeURIComponent(b.id)}">${esc(b.name)}</a></td><td>${boardState(b)}</td><td>${fmtNum(b.count)}</td><td title="${esc(dateTime(b.latest))}">${esc(relTime(b.latest))}</td><td>${esc(b.state === 'syncing' && !b.paused ? dateTime(b.next_run) : '—')}</td></tr>`).join('')}</tbody></table></div>` : emptyHTML(t('admin.emptyBoards'));
     container.insertAdjacentHTML('beforeend', panel('admin.boards', table) + panel('admin.sharedCredentials', stats(cookieRow(data.shared_cookie) + tokenRow(data.shared_token))));
     if (data.maintenance) {
@@ -244,12 +327,14 @@
       if (!context.isCurrent()) return;
       if (!remove && !input.value.trim()) { showCookieError(t('err.invalid_cookie')); input.focus(); return; }
       busy(save, true); clear.disabled = true; input.disabled = true; showCookieError('');
+      let saved = false;
       try {
         cookie = await api('/api/cookie', remove ? { method: 'DELETE' } : json('PUT', { cookie: input.value.trim() }));
         if (!context.isCurrent()) return;
+        saved = !remove;
         input.value = ''; renderState(); toast(t(remove ? 'admin.cookieCleared' : 'cookie.saved'), 'ok');
       } catch (err) { if (context.isCurrent()) showCookieError(err.message); }
-      finally { busy(save, false); clear.disabled = false; input.disabled = false; }
+      finally { busy(save, false); clear.disabled = false; input.disabled = false; if (saved && context.isCurrent()) flashSaved(save); }
     }
     form.addEventListener('submit', (event) => { event.preventDefault(); update(false); });
     clear.addEventListener('click', () => update(true));
@@ -313,7 +398,8 @@
     const draftButton = el('button', { type: 'button', className: 'btn ghost', textContent: t('na.saveDraft') });
     const publishText = el('span', { textContent: t('na.publish') });
     const publishButton = el('button', { type: 'submit', className: 'btn primary' },
-      el('span', { className: 'spinner', 'aria-hidden': 'true' }), publishText);
+      el('span', { className: 'spinner', 'aria-hidden': 'true' }),
+      el('svg', { 'aria-hidden': 'true' }, el('use', { href: '#i-check' })), publishText);
     const form = el('form', { className: 'na-edit admin-split-main', novalidate: '' },
       stateLine,
       el('label', {}, t('na.fieldTitle'), titleInput),
@@ -346,13 +432,17 @@
       count.classList.toggle('near', bodyInput.value.length > 4500);
     }
 
+    let listAnimated = false;
     function renderList() {
+      const stagger = !listAnimated && !context.static && !reducedMotion() && state.items.length > 0;
+      listAnimated = true;
+      list.classList.toggle('admin-stagger', stagger);
       list.replaceChildren();
       if (!state.items.length) {
         list.append(el('li', { className: 'na-empty', textContent: t('na.empty') }));
         return;
       }
-      for (const item of state.items) {
+      for (const [i, item] of state.items.entries()) {
         const published = validTime(item.published);
         const button = el('button', { type: 'button', className: 'na-item', 'data-id': item.id },
           el('strong', { textContent: item.title }),
@@ -361,7 +451,7 @@
             fmtShort(published ? item.published : item.updated)));
         if (item.id === state.id) button.setAttribute('aria-current', 'true');
         button.addEventListener('click', () => selectNotice(item.id));
-        list.append(el('li', {}, button));
+        list.append(el('li', stagger ? { style: `--i:${i}` } : {}, button));
       }
     }
 
@@ -425,6 +515,7 @@
       const button = publish ? publishButton : draftButton;
       clearError();
       setBusy(true, button);
+      let saved = false;
       try {
         const data = await api(item ? `/api/notices/${encodeURIComponent(item.id)}` : '/api/notices', {
           method: item ? 'PUT' : 'POST',
@@ -432,6 +523,7 @@
           body: JSON.stringify({ title: titleInput.value, body: bodyInput.value, publish }),
         });
         if (!current()) return;
+        saved = true;
         state.items = Array.isArray(data.items) ? data.items : [];
         editNotice(data.notice.id);
         toast(t(publish
@@ -440,7 +532,7 @@
       } catch (error) {
         if (current()) showFormError(error.message || t('admin.saveFailed'), ['title_required', 'title_too_long'].includes(error.code) ? titleInput : error.code === 'body_too_long' ? bodyInput : null);
       } finally {
-        if (current()) setBusy(false, button);
+        if (current()) { setBusy(false, button); if (saved) flashSaved(button); }
       }
     }
 
@@ -530,6 +622,7 @@
       return value === savedWindow[key].local ? savedWindow[key].original : new Date(value).toISOString();
     }
     assign(board);
+    const syncSegs = wireSegs(form, context);
     let baseline = snapshot();
     const dirty = () => snapshot() !== baseline;
     function fieldError(field, message) {
@@ -554,6 +647,7 @@
       hint.textContent = invalid ? t('err.invalid_window') : `${from ? t(new Date(from) <= new Date() ? 'admin.board.startedAt' : 'admin.board.startsAt', { time: dateTime(from) }) : t('admin.board.startsNow')} · ${until ? t(new Date(until) <= new Date() ? 'admin.board.endedAt' : 'admin.board.endsAt', { time: dateTime(until) }) : t('admin.board.noEnd')} · ${Intl.DateTimeFormat().resolvedOptions().timeZone}`;
       hint.classList.toggle('form-error', !!invalid);
       save.disabled = saving || (!isNew && !dirty());
+      syncSegs(false);
     }
     form.addEventListener('input', () => { clearErrors(); update(); });
     form.addEventListener('change', (event) => {
@@ -576,9 +670,11 @@
       const payload = { name, magma_id: magmaId, format: f.format.value, schedule: f.schedule_mode.value === 'custom' ? f.schedule.value.trim() : '', sync_from: from, sync_until: until, hidden: !f.visible.checked, sort };
       saving = true; busy(save, true);
       const controls = [...form.elements]; controls.forEach((input) => { input.disabled = true; });
+      let saved = false;
       try {
         const result = await api(isNew ? '/api/admin/boards' : `/api/admin/boards/${encodeURIComponent(board.id)}`, json(isNew ? 'POST' : 'PUT', payload));
         if (!context.isCurrent()) return;
+        saved = !isNew;
         assign(result); baseline = snapshot();
         toast(t(isNew ? 'admin.board.created' : 'admin.board.saved'), 'ok');
         await onSaved(result, isNew);
@@ -589,7 +685,7 @@
           controls.forEach((input) => { input.disabled = false; });
           fieldError(field, error.message);
         }
-      } finally { saving = false; controls.forEach((input) => { input.disabled = false; }); busy(save, false); update(); }
+      } finally { saving = false; controls.forEach((input) => { input.disabled = false; }); busy(save, false); update(); if (saved && context.isCurrent()) flashSaved(save); }
     });
     update();
     return { dirty: () => saving || dirty() };
@@ -605,36 +701,42 @@
     const save = $('[type=submit]', form);
     const updateSave = () => { save.disabled = saving || mode.value !== 'override' || !input.value.trim(); save.classList.toggle('loading', saving); };
     mode.value = cookie.source === 'board' ? 'override' : 'shared';
-    function paint() {
+    const syncSegs = wireSegs(form, context);
+    function paint(animateSeg = false) {
       $('#board-cookie-state', container).innerHTML = stat('cookie.label', t(`admin.board.cookieSource.${cookie.source || 'none'}`)) + stat('admin.board.cookieUpdated', dateTime(cookie.updated)) + tokenRow(token);
       $('#board-cookie-entry', container).hidden = mode.value !== 'override';
       updateSave();
+      syncSegs(animateSeg);
     }
     function showCookieError(message) { error.textContent = message; error.hidden = !message; }
     async function update(remove) {
       if (saving || !context.isCurrent()) return;
       if (!remove && (mode.value !== 'override' || !input.value.trim())) { showCookieError(t('err.invalid_cookie')); input.focus(); return; }
       saving = true; [...form.elements].forEach((node) => { node.disabled = true; }); updateSave(); showCookieError('');
+      let saved = false;
       try {
         const data = await api(path, remove ? { method: 'DELETE' } : json('PUT', { cookie: input.value.trim() }));
         if (!context.isCurrent()) return;
+        saved = !remove;
         cookie = data; token = data.token; input.value = ''; mode.value = cookie.source === 'board' ? 'override' : 'shared'; paint();
         onSaved(data);
         toast(t(remove ? 'admin.board.cookieCleared' : 'cookie.saved'), 'ok');
-      } catch (err) { if (context.isCurrent()) { showCookieError(err.message); mode.value = cookie.source === 'board' ? 'override' : 'shared'; paint(); } }
-      finally { saving = false; [...form.elements].forEach((node) => { node.disabled = false; }); updateSave(); }
+      } catch (err) { if (context.isCurrent()) { showCookieError(err.message); mode.value = cookie.source === 'board' ? 'override' : 'shared'; paint(true); } }
+      finally { saving = false; [...form.elements].forEach((node) => { node.disabled = false; }); updateSave(); if (saved && context.isCurrent()) flashSaved(save); }
     }
     form.addEventListener('change', async (event) => {
       if (event.target.name !== 'cookie_mode') return;
       showCookieError('');
+      let reverted = false;
       if (mode.value === 'shared' && cookie.source === 'board') {
         if (await confirmDialog(t('admin.board.cookieClearConfirm')) && context.isCurrent()) await update(true);
-        else mode.value = 'override';
+        else { mode.value = 'override'; reverted = true; }
       } else if (mode.value === 'shared' && input.value) {
         mode.value = 'override';
         if (await confirmDialog(t('admin.unsavedConfirm')) && context.isCurrent()) { input.value = ''; mode.value = 'shared'; }
+        else reverted = true;
       }
-      paint();
+      paint(reverted);
     });
     form.addEventListener('submit', (event) => { event.preventDefault(); update(false); });
     input.addEventListener('input', () => { showCookieError(''); updateSave(); });
@@ -646,8 +748,11 @@
     if (!context.isCurrent()) return;
     let items = data.items || [], others = data.others || [];
     if (!route.id && items.length && !small.matches) {
-      history.replaceState(history.state, '', boardURL(items[0].id));
-      await renderRoute(undefined, context.focusHeading); return;
+      // Update route in place so entering #boards keeps its directional sheet entrance and avoids a second fetch.
+      route = parseRoute(boardURL(items[0].id));
+      history.replaceState(history.state, '', route.hash);
+      state.route = route.hash;
+      prevRoute = route;
     }
     const isNew = route.id === 'new';
     let board = items.find((item) => item.id === route.id);
@@ -655,8 +760,11 @@
     const detail = el('div', { className: 'admin-split-main admin-board-detail' });
     const layout = el('div', { className: `admin-split admin-boards${route.id ? ' has-detail' : ''}` }, side, detail);
     container.replaceChildren(layout);
+    let listPainted = false;
     function paintList() {
-      side.innerHTML = `<a class="btn ghost" href="#boards/new"${route.id === 'new' ? ' aria-current="page"' : ''}>${icon('i-plus')}<span>${esc(t('admin.board.new'))}</span></a><ul class="admin-board-list">${items.map((item) => `<li><a class="admin-board-item" href="${boardURL(item.id)}" ${route.id === item.id ? 'aria-current="page"' : ''}><strong>${esc(item.name)}</strong><span class="admin-board-meta">${boardState(item)}${esc(t('status.countValue', { n: item.count }))} · ${esc(relTime(item.latest))}${item.hidden ? ` · ${esc(t('board.hidden'))}` : ''}</span></a></li>`).join('')}</ul>${!items.length ? `<p class="na-empty">${esc(t('admin.emptyBoards'))}</p>` : ''}`;
+      const stagger = !listPainted && !context.samePage && !context.static && !reducedMotion();
+      listPainted = true;
+      side.innerHTML = `<a class="btn ghost" href="#boards/new"${route.id === 'new' ? ' aria-current="page"' : ''}>${icon('i-plus')}<span>${esc(t('admin.board.new'))}</span></a><ul class="admin-board-list${stagger ? ' admin-stagger' : ''}">${items.map((item, i) => `<li${stagger ? ` style="--i:${i}"` : ''}><a class="admin-board-item" href="${boardURL(item.id)}" ${route.id === item.id ? 'aria-current="page"' : ''}><strong>${esc(item.name)}</strong><span class="admin-board-meta">${boardState(item)}${esc(t('status.countValue', { n: item.count }))} · ${esc(relTime(item.latest))}${item.hidden ? ` · ${esc(t('board.hidden'))}` : ''}</span></a></li>`).join('')}</ul>${!items.length ? `<p class="na-empty">${esc(t('admin.emptyBoards'))}</p>` : ''}`;
       const maintaining = others.filter((item) => ['archiving', 'deleting'].includes(item.lifecycle));
       if (maintaining.length) side.insertAdjacentHTML('beforeend', `<section class="admin-board-maintaining"><h2>${esc(t('admin.board.maintenance'))}</h2>${maintaining.map((item) => `<div><strong>${esc(item.name)}</strong>${item.operation ? operationHTML(item.operation) : `<p>${esc(t('admin.operation.working'))}</p>`}</div>`).join('')}</section>`);
     }
@@ -680,6 +788,19 @@
       detail.append(header, guide, tabs, content);
       const tab = route.tab || 'settings';
       tabs.innerHTML = ['settings', 'history', 'data'].map((key) => `<a href="${boardURL(board.id, key)}" ${key === tab ? 'aria-current="page"' : ''}>${esc(t(`admin.board.${key}`))}</a>`).join('');
+      const tabSlider = createSlider(tabs, { className: 'admin-tab-indicator', insetX: 10, horizontalOnly: true });
+      context.onCleanup(tabSlider.destroy);
+      const activeTab = $('[aria-current="page"]', tabs);
+      if (context.tabDir) {
+        if (lastTabRect) tabs.scrollLeft = lastTabRect.scrollLeft;
+        tabSlider.move(activeTab, true, lastTabRect);
+        if (!reducedMotion()) {
+          const cls = `admin-tab-${context.tabDir}`;
+          content.classList.add(cls);
+          content.addEventListener('animationend', (e) => { if (e.target === content) content.classList.remove(cls); }, { once: true });
+        }
+      } else tabSlider.move(activeTab, false);
+      activeTab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       let headerBusy = false, headerSignature = '', guideSignature = '', guideError = '', cookieRefused = false, reloadHistory = null;
       const dataStats = () => stat('admin.images', fmtNum(board.count)) + stat('admin.originalBytes', bytes(board.bytes)) + stat('admin.latest', dateTime(board.latest)) + stat('admin.board.createdAt', dateTime(board.created)) + stat('admin.board.id', board.id);
       const locked = () => !!overview.maintenance || [...items, ...others].some((item) => operationRunning(item.operation));
@@ -848,7 +969,8 @@
     if (!context.isCurrent()) return;
     const items = data.items || [];
     context.actions.replaceChildren(...(items.length ? [el('span', { className: 'admin-summary', textContent: t('admin.archive.total', { n: fmtNum(items.length), size: bytes(data.bytes) }) })] : []));
-    container.innerHTML = items.length ? `<ul class="admin-archive-list">${items.map((item) => `<li class="admin-archive-item"><div class="admin-archive-main"><strong>${esc(item.board_name)}</strong><span class="admin-board-meta">${esc([dateTime(item.created), t('status.countValue', { n: item.images }), bytes(item.size)].join(' · '))}</span></div><div class="admin-archive-actions"><a class="btn ghost" href="/api/admin/archives/${encodeURIComponent(item.id)}/download" download>${icon('i-download')}<span>${esc(t('common.download'))}</span></a><button type="button" class="btn ghost danger" data-archive="${esc(item.id)}"><span class="spinner" aria-hidden="true"></span><span>${esc(t('admin.archive.delete'))}</span></button></div></li>`).join('')}</ul>` : emptyHTML(t('admin.archive.empty'));
+    const stagger = !context.isRefresh && !context.static && !reducedMotion();
+    container.innerHTML = items.length ? `<ul class="admin-archive-list${stagger ? ' admin-stagger' : ''}">${items.map((item, i) => `<li class="admin-archive-item"${stagger ? ` style="--i:${i}"` : ''}><div class="admin-archive-main"><strong>${esc(item.board_name)}</strong><span class="admin-board-meta">${esc([dateTime(item.created), t('status.countValue', { n: item.images }), bytes(item.size)].join(' · '))}</span></div><div class="admin-archive-actions"><a class="btn ghost" href="/api/admin/archives/${encodeURIComponent(item.id)}/download" download>${icon('i-download')}<span>${esc(t('common.download'))}</span></a><button type="button" class="btn ghost danger" data-archive="${esc(item.id)}"><span class="spinner" aria-hidden="true"></span><span>${esc(t('admin.archive.delete'))}</span></button></div></li>`).join('')}</ul>` : emptyHTML(t('admin.archive.empty'));
     let deleting = false;
     const deleteButtons = [...container.querySelectorAll('[data-archive]')];
     deleteButtons.forEach((button) => button.addEventListener('click', async () => {
@@ -860,7 +982,7 @@
       busy(button, true);
       try {
         await api(`/api/admin/archives/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
-        if (context.isCurrent()) { toast(t('admin.archive.deleted'), 'ok'); await renderArchives(container, route, context); }
+        if (context.isCurrent()) { toast(t('admin.archive.deleted'), 'ok'); await renderArchives(container, route, { ...context, isRefresh: true }); }
       } catch (err) { if (context.isCurrent()) toast(err.message, 'error'); }
       finally { deleting = false; deleteButtons.forEach((node) => { node.disabled = false; }); busy(button, false); }
     }));
@@ -874,6 +996,7 @@
     system: { title: 'admin.system', render: renderSystem },
     archives: { title: 'admin.archives', render: renderArchives },
   };
+  const PAGE_ORDER = Object.keys(PAGES);
   function parseRoute(hash = location.hash) {
     let parts;
     try { parts = hash.replace(/^#/, '').split('/').map(decodeURIComponent); }
@@ -884,33 +1007,52 @@
     const valid = Object.hasOwn(PAGES, page) && (page === 'boards' ? parts.length <= 3 && parts.slice(1).every(Boolean) && (!parts[2] || ['settings', 'history', 'data'].includes(parts[2])) && (parts[1] !== 'new' || parts.length === 2) : parts.length === 1);
     return valid ? { page, id: parts[1] || '', tab: parts[2] || '', parts, hash: `#${parts.map(encodeURIComponent).join('/')}` } : { page: 'overview', id: '', tab: '', parts: ['overview'], hash: '#overview' };
   }
-  function renderNav(page) {
+  function renderNav(page, animate = false) {
     const nav = $('#admin-nav');
-    nav.replaceChildren(...Object.entries(PAGES).map(([key, value]) => el('a', { href: `#${key}`, ...(key === page ? { 'aria-current': 'page' } : {}), textContent: t(value.title) })));
-    if (small.matches) $('[aria-current="page"]', nav)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    let links = [...nav.querySelectorAll('a[data-page]')];
+    if (!links.length) {
+      nav.replaceChildren(...Object.entries(PAGES).map(([key, value]) => el('a', { href: `#${key}`, 'data-page': key, textContent: t(value.title) })));
+      navSlider = createSlider(nav, { className: 'admin-nav-indicator' });
+      links = [...nav.querySelectorAll('a[data-page]')];
+    } else links.forEach((a) => { a.textContent = t(PAGES[a.dataset.page].title); });
+    let active = null;
+    links.forEach((a) => { if (a.dataset.page === page) { a.setAttribute('aria-current', 'page'); active = a; } else a.removeAttribute('aria-current'); });
+    if (small.matches) active?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (active) navSlider.move(active, animate);
   }
-  async function renderRoute(overview, focusHeading = false) {
+  async function renderRoute(overview, focusHeading = false, { animate = false, staticRender = false } = {}) {
     if (!state.admin) return;
     const route = parseRoute();
     if (location.hash !== route.hash) history.replaceState(history.state, '', route.hash);
+    const from = prevRoute;
+    prevRoute = route;
     state.route = route.hash;
+    const samePage = !!from && from.page === route.page;
+    let sheetClass = `admin-sheet admin-sheet-${route.page}`, tabDir = '';
+    if (staticRender || (animate && samePage)) sheetClass += ' admin-sheet-static';
+    else if (animate && from && !reducedMotion()) sheetClass += PAGE_ORDER.indexOf(route.page) >= PAGE_ORDER.indexOf(from.page) ? ' dir-next' : ' dir-prev';
+    if (animate && samePage && route.page === 'boards' && from.id && from.id === route.id && (from.tab || 'settings') !== (route.tab || 'settings')) {
+      tabDir = TAB_ORDER.indexOf(route.tab || 'settings') >= TAB_ORDER.indexOf(from.tab || 'settings') ? 'next' : 'prev';
+      const oldTab = $('.admin-board-tabs a[aria-current="page"]');
+      if (oldTab) lastTabRect = { x: oldTab.offsetLeft + 10, w: Math.max(0, oldTab.offsetWidth - 20), scrollLeft: oldTab.parentElement.scrollLeft };
+    } else if (staticRender || route.page !== 'boards' || !route.id || from?.id !== route.id) lastTabRect = null;
     setUnsavedGuard();
     (state.cleanups || []).forEach((fn) => fn());
     const cleanups = state.cleanups = new Set();
     const generation = ++state.generation;
     // Every page is one sheet: the title and page-level actions head it, the sections follow.
     const actions = el('div', { className: 'admin-sheet-actions' });
-    const context = { overview, focusHeading, actions, onCleanup: (fn) => { cleanups.add(fn); return () => cleanups.delete(fn); }, isCurrent: () => state.admin && generation === state.generation };
-    renderNav(route.page);
+    const context = { overview, focusHeading, actions, samePage, static: staticRender, tabDir, onCleanup: (fn) => { cleanups.add(fn); return () => cleanups.delete(fn); }, isCurrent: () => state.admin && generation === state.generation };
+    renderNav(route.page, animate && !staticRender && !samePage);
     const root = $('#admin-content');
     const body = el('div', { className: 'admin-page' });
-    root.replaceChildren(el('section', { className: `admin-sheet admin-sheet-${route.page}` },
+    root.replaceChildren(el('section', { className: sheetClass },
       el('header', { className: 'admin-sheet-head' }, el('h1', { tabindex: '-1', textContent: t(PAGES[route.page].title) }), actions), body));
     root.setAttribute('aria-busy', 'true');
     document.body.classList.add('busy');
     loading(body);
     try { await PAGES[route.page].render(body, route, context); }
-    catch (error) { if (context.isCurrent()) showError(body, error, () => renderRoute()); }
+    catch (error) { if (context.isCurrent()) showError(body, error, () => renderRoute(undefined, false, { staticRender: true })); }
     finally {
       if (context.isCurrent() || !state.admin) document.body.classList.remove('busy');
       if (context.isCurrent()) {
@@ -958,7 +1100,7 @@
       return;
     }
     historyIndex = targetIndex;
-    await renderRoute(undefined, true);
+    await renderRoute(undefined, true, { animate: true });
   }
   window.addEventListener('popstate', locationChanged);
   window.addEventListener('hashchange', locationChanged);
@@ -969,7 +1111,7 @@
     history.pushState({ ...history.state, mvAdminIndex: ++historyIndex }, '', next);
     // Another page starts at its top; on small screens a board opens over the list and does too.
     if (from.page !== to.page || (from.id !== to.id && small.matches)) window.scrollTo(0, 0);
-    await renderRoute(undefined, true);
+    await renderRoute(undefined, true, { animate: true });
   }
   document.addEventListener('click', async (event) => {
     const link = event.target.closest('a');
@@ -988,6 +1130,10 @@
   });
   function showLogin(message = '') {
     state.admin = false;
+    state.route = '';
+    prevRoute = null;
+    lastTabRect = null;
+    navSlider?.reset();
     ++state.generation;
     (state.cleanups || []).forEach((fn) => fn());
     state.cleanups = new Set();
@@ -1072,7 +1218,7 @@
     if (!await guardUnsaved()) return;
     i18n.set(i18n.lang === 'zh' ? 'en' : 'zh');
     i18n.apply();
-    if (state.admin) await renderRoute();
+    if (state.admin) await renderRoute(undefined, false, { staticRender: true });
   }
   // Like the gallery bar: the border shows once content scrolls beneath it.
   const bar = $('#admin-bar');
@@ -1098,6 +1244,8 @@
   i18n.apply();
   stillMascots();
   motion.addEventListener('change', stillMascots);
+  small.addEventListener('change', () => navSlider?.sync());
+  document.fonts?.ready.then(() => navSlider?.sync());
   renderTheme();
   boot();
 })();

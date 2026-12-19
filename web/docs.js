@@ -7,6 +7,7 @@
   const SAMPLE_BOARD = 'b-0123456789abcdef';
   const $ = (sel) => document.querySelector(sel);
   const { t } = i18n;
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
 
   // ---------- samples ----------
   function fill(from, to) {
@@ -56,6 +57,8 @@
       button.focus({ preventScroll: true });
       announce(t(ok ? 'docs.copied' : 'docs.copyFailed'));
       if (!ok) { getSelection().selectAllChildren(code); return; }
+      button.classList.remove('done');
+      if (!motion.matches) void button.offsetWidth;
       button.classList.add('done');
       button.querySelector('use').setAttribute('href', '#i-check');
       clearTimeout(timer);
@@ -68,33 +71,66 @@
   });
 
   // ---------- navigation ----------
+  const bar = $('#bar');
   const nav = $('#nav');
   const links = [...nav.querySelectorAll('a')];
   const sections = links.map((a) => $(a.getAttribute('href')));
+  const indicator = document.createElement('i');
+  indicator.className = 'docs-nav-indicator';
+  indicator.setAttribute('aria-hidden', 'true');
+  indicator.hidden = true;
+  nav.prepend(indicator);
+
+  let activeLink = null;
+  let scrollLine = 100;
+  let scrollRaf = 0;
+  let measureRaf = 0;
+
+  function placeIndicator(link, animate) {
+    if (!link || !link.offsetWidth || !link.offsetHeight) return;
+    indicator.classList.toggle('moving', animate && !indicator.hidden);
+    indicator.style.left = `${link.offsetLeft}px`;
+    indicator.style.top = `${link.offsetTop}px`;
+    indicator.style.width = `${link.offsetWidth}px`;
+    indicator.style.height = `${link.offsetHeight}px`;
+    indicator.hidden = false;
+    nav.classList.add('has-indicator');
+  }
   // The bar is lower on narrow screens; the contents list sticks right below it.
   function measure() {
-    document.documentElement.style.setProperty('--bar-h', $('#bar').offsetHeight + 'px');
-    markSection();
+    document.documentElement.style.setProperty('--bar-h', bar.offsetHeight + 'px');
+    scrollLine = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) + 40;
+    markSection(false);
+    placeIndicator(activeLink, false);
   }
-  function markSection() {
-    $('#bar').classList.toggle('scrolled', scrollY > 4);
-    const line = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) + 40;
-    const i = sections.findLastIndex((s) => s.getBoundingClientRect().top <= line);
+  function markSection(animate = true) {
+    const scrolled = scrollY > 4;
+    const i = sections.findLastIndex((s) => s.getBoundingClientRect().top <= scrollLine);
     const current = links[Math.max(i, 0)];
-    if (current.hasAttribute('aria-current')) return;
-    links.forEach((a) => a.removeAttribute('aria-current'));
-    current.setAttribute('aria-current', 'true');
-    // Keep the current entry visible when the list scrolls sideways (phones) or vertically (short screens).
-    nav.scrollTo({
-      left: current.offsetLeft - (nav.clientWidth - current.offsetWidth) / 2,
-      top: current.offsetTop - (nav.clientHeight - current.offsetHeight) / 2,
-    });
+    if (current !== activeLink) {
+      const left = current.offsetLeft - (nav.clientWidth - current.offsetWidth) / 2;
+      const top = current.offsetTop - (nav.clientHeight - current.offsetHeight) / 2;
+      if (activeLink) activeLink.removeAttribute('aria-current');
+      current.setAttribute('aria-current', 'true');
+      activeLink = current;
+      placeIndicator(current, animate);
+      // Keep the current entry visible when the list scrolls sideways (phones) or vertically (short screens).
+      nav.scrollTo({ left, top });
+    }
+    bar.classList.toggle('scrolled', scrolled);
   }
-  addEventListener('scroll', markSection, { passive: true });
-  addEventListener('resize', measure);
+  addEventListener('scroll', () => {
+    if (!scrollRaf) scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; markSection(true); });
+  }, { passive: true });
+  addEventListener('resize', () => {
+    if (!measureRaf) measureRaf = requestAnimationFrame(() => { measureRaf = 0; measure(); });
+  });
+  if (typeof ResizeObserver === 'function') {
+    let sized = false;
+    new ResizeObserver(() => { if (sized) placeIndicator(activeLink, false); sized = true; }).observe(nav);
+  }
 
   // ---------- theme, language and reduced motion ----------
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
   function stillMascots() {
     const sprite = $('#sprite');
     if (motion.matches) { sprite.pauseAnimations(); sprite.setCurrentTime(0); } else sprite.unpauseAnimations();
@@ -105,15 +141,27 @@
     document.querySelectorAll('meta[name="theme-color"]').forEach((m) => { m.content = style.getPropertyValue('--board').trim(); });
   }
   function toggleTheme() {
-    const theme = getComputedStyle(document.documentElement).colorScheme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = theme;
-    try { localStorage.setItem('mv.theme', theme); } catch (e) { /* private mode */ }
-    renderTheme();
+    const apply = () => {
+      const theme = getComputedStyle(document.documentElement).colorScheme === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = theme;
+      try { localStorage.setItem('mv.theme', theme); } catch (e) { /* private mode */ }
+      renderTheme();
+    };
+    if (!document.startViewTransition || motion.matches) return apply();
+    // Reveal the new theme as a circle growing from the toggle button, as the gallery and admin console do.
+    const r = $('#theme').getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    document.startViewTransition(apply).ready.then(() => {
+      document.documentElement.animate(
+        { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+        { duration: 480, easing: 'cubic-bezier(.4, 0, .2, 1)', pseudoElement: '::view-transition-new(root)' });
+    }).catch(() => {});
   }
   function toggleLang() {
     i18n.set(i18n.lang === 'zh' ? 'en' : 'zh');
     i18n.apply();
-    markSection();
+    measure();
   }
   $('#theme').addEventListener('click', toggleTheme);
   $('#lang').addEventListener('click', toggleLang);
@@ -129,4 +177,20 @@
   stillMascots();
   renderTheme();
   measure();
+  // Reveal below-the-fold sections once on scroll; CSS handles :target, print and reduced-motion visibility.
+  if (!motion.matches && typeof IntersectionObserver === 'function') {
+    const vh = innerHeight;
+    const pending = sections.filter((s) => s && s.getBoundingClientRect().top >= vh);
+    if (pending.length) {
+      const io = new IntersectionObserver((entries) => {
+        entries.forEach((e) => {
+          if (!e.isIntersecting) return;
+          e.target.classList.add('docs-revealed');
+          io.unobserve(e.target);
+        });
+      });
+      pending.forEach((s) => { s.classList.add('docs-reveal'); io.observe(s); });
+    }
+  }
+  document.fonts?.ready.then(() => placeIndicator(activeLink, false));
 })();

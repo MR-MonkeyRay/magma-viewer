@@ -1,22 +1,31 @@
 /* API reference; the bar, tokens and icon buttons come from app.css. */
-html { scroll-padding-top: calc(var(--bar-h) + 16px); }
+html { scroll-padding-top: calc(var(--bar-h) + 16px); scroll-behavior: smooth; }
 .docs .brand-name { margin: 0; }
 
 .docs-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); width: 100%; max-width: 1120px; margin: 0 auto; flex: 1; }
 .docs-nav {
   position: sticky; top: var(--bar-h); align-self: start; max-height: calc(100dvh - var(--bar-h)); overflow-y: auto;
-  display: flex; flex-direction: column; gap: 2px; padding: 24px 12px 24px 16px;
+  display: flex; flex-direction: column; gap: 2px; padding: 24px 12px 24px 16px; isolation: isolate;
 }
+.docs-nav-indicator {
+  position: absolute; top: 0; left: 0; z-index: 0; border-radius: var(--r-sm);
+  background: var(--pigment-soft); pointer-events: none;
+}
+.docs-nav-indicator.moving { transition: left .24s var(--ease), top .24s var(--ease), width .24s var(--ease), height .24s var(--ease); }
 .docs-nav span { padding: 16px 14px 4px; color: var(--faint); font-size: var(--fs-xs); font-weight: 700; }
 .docs-nav a {
-  padding: 7px 14px; border-radius: var(--r-sm); color: var(--graphite); font-weight: 600; text-decoration: none;
+  position: relative; z-index: 1; padding: 7px 14px; border-radius: var(--r-sm); color: var(--graphite); font-weight: 600; text-decoration: none;
   transition: background-color .2s, color .2s;
 }
 .docs-nav a:hover { background: var(--hover); color: var(--ink); }
 .docs-nav a[aria-current] { background: var(--pigment-soft); color: var(--pigment); font-weight: 700; }
+.docs-nav.has-indicator a[aria-current] { background: transparent; }
 
 .docs-main { min-width: 0; padding: 24px 24px 64px; }
 .docs-main section { padding: 28px 0; border-top: 2px solid var(--line); }
+.docs-main section.docs-reveal { opacity: 0; transform: translateY(12px); }
+.docs-main section.docs-reveal.docs-revealed { opacity: 1; transform: none; transition: opacity .34s var(--ease), transform .34s var(--ease); }
+.docs-main section.docs-reveal:target { opacity: 1; transform: none; }
 .docs-main section:first-child { padding-top: 0; border-top: 0; }
 .docs-main section:last-child { min-height: calc(100dvh - var(--bar-h) - 80px); }
 .docs-main h2 { margin: 0 0 12px; font: 600 var(--fs-xl)/1.3 var(--display); }
@@ -38,6 +47,13 @@ html { scroll-padding-top: calc(var(--bar-h) + 16px); }
 .code .icon-btn { width: 32px; height: 32px; }
 .code .icon-btn:focus-visible { outline-offset: -2.5px; }
 .code .icon-btn.done { color: var(--ok); }
+/* Match app.css's :not(#theme):hover specificity so the check pop still plays while hovered. */
+.code .icon-btn.done:not(#theme) > svg { animation: docs-check-pop .42s var(--spring); }
+@keyframes docs-check-pop {
+  0% { transform: scale(.45) rotate(-14deg); }
+  55% { transform: scale(1.28) rotate(6deg); }
+  100% { transform: scale(1) rotate(0); }
+}
 .code pre { margin: 0; padding: 12px 14px; overflow-x: auto; }
 .code pre code { padding: 0; background: none; font: 500 13px/1.6 var(--mono); }
 
@@ -57,4 +73,11 @@ html { scroll-padding-top: calc(var(--bar-h) + 16px); }
   .docs-main { padding: 20px 16px 48px; }
   .docs-main section:last-child { min-height: calc(100dvh - var(--bar-h) - 116px); }
   html { scroll-padding-top: calc(var(--bar-h) + 68px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .docs-main section.docs-reveal { opacity: 1 !important; transform: none !important; }
+}
+@media print {
+  .docs-main section.docs-reveal { opacity: 1 !important; transform: none !important; }
 }

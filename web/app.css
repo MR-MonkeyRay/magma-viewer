@@ -236,6 +236,9 @@ svg.mascot { overflow: visible; }
 .cal-wrap { position: relative; display: inline-flex; }
 .cal {
   position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; width: 272px; padding: 10px 12px 12px;
+  /* Keep the last rows reachable when the toolbar is stuck on short viewports. */
+  max-height: calc(100dvh - var(--bar-h) - var(--hist-h) + var(--hist-shift) - max(16px, env(safe-area-inset-bottom)));
+  overflow-y: auto; overscroll-behavior: contain;
   border-radius: 18px; background: var(--raised); color: var(--ink); border: 2px solid var(--outline); box-shadow: var(--pop);
   transform-origin: top right; animation: menu-in .18s var(--ease);
 }
@@ -260,7 +263,10 @@ svg.mascot { overflow: visible; }
 .cal-legend { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: 8px 0 0; color: var(--faint); font-size: var(--fs-xs); }
 .cal-legend i { width: 12px; height: 12px; border-radius: 3px; }
 @media (max-width: 640px) {
-  .cal { position: fixed; top: auto; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); width: auto; max-width: 360px; margin: 0 auto; }
+  .cal {
+    position: fixed; top: auto; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom));
+    width: auto; max-width: 360px; max-height: calc(100dvh - var(--bar-h) - max(12px, env(safe-area-inset-bottom)) - 12px); margin: 0 auto;
+  }
 }
 .sep { width: 2px; height: 20px; margin: 0 6px; border-radius: 1px; background: var(--line); }
 
@@ -384,6 +390,8 @@ svg.mascot { overflow: visible; }
 #theme:hover svg { transform: rotate(-30deg); }
 
 main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16px var(--pad) 48px; }
+/* Clip horizontal slide transitions on the gallery page without breaking sticky bars and day headers. */
+#main { overflow-x: clip; }
 /* The newest unread notice, until it is read or dismissed. */
 .notice-banner {
   display: flex; align-items: center; gap: 10px; margin-bottom: 14px; padding: 6px 6px 6px 14px;
@@ -559,16 +567,23 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
   content: ""; display: block; height: 12px; margin-bottom: 12px; background: var(--line);
   -webkit-mask: var(--wave) 0 0 / 24px 12px repeat-x; mask: var(--wave) 0 0 / 24px 12px repeat-x;
 }
+.history { position: relative; }
 .history-bar {
   position: sticky; top: calc(var(--bar-h) - var(--hist-shift)); z-index: 6;
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 24px;
   margin-bottom: 8px; padding: 8px 0;
+}
+/* Rise above floating controls (10) only while the calendar is open, staying below the header (20). */
+.history-bar:has(.cal:not([hidden])) { z-index: 15; }
+/* Drawn on a pseudo-element so backdrop-filter does not trap the fixed calendar sheet, and wider to cover tile shadows. */
+.history-bar::before {
+  content: ""; position: absolute; inset: 0 -6px; z-index: -1; pointer-events: none;
   background: color-mix(in srgb, var(--board) 88%, transparent);
   backdrop-filter: saturate(1.8) blur(12px); -webkit-backdrop-filter: saturate(1.8) blur(12px);
   border-bottom: 1px solid transparent;
   transition: border-color .25s;
 }
-.history-bar.stuck { border-bottom-color: var(--ring); }
+.history-bar.stuck::before { border-bottom-color: var(--ring); }
 .history-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 16px; min-width: 0; }
 .history-title { display: inline-flex; align-items: center; gap: 6px; margin: 0; font: 600 var(--fs-xl)/36px var(--display); white-space: nowrap; }
 .history-title::after { content: ""; width: 20px; height: 20px; background: var(--star) center / contain no-repeat; transform: rotate(12deg); transition: transform .5s var(--spring); }
@@ -589,12 +604,27 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
 .load-error p { margin: 0; color: var(--graphite); }
 
 /* ---------- gallery ---------- */
-.gallery { transition: opacity .25s; }
+.gallery { position: relative; transition: opacity .25s, transform .25s var(--ease-out); }
 .gallery.stale { opacity: .45; pointer-events: none; }
+.gallery.stale-left { transform: translateX(-36px); }
+.gallery.stale-right { transform: translateX(36px); }
+/* Layers for card FLIP (kept below sticky day headers at z-index 5) and outgoing page slides. */
+.gallery-flip { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+.tile-fly {
+  position: absolute; overflow: hidden; border-radius: var(--r-xs);
+  background: var(--placeholder); box-shadow: var(--shadow);
+  transform-origin: 0 0; will-change: transform;
+}
+.view-list .tile-fly { border-radius: 12px; }
+.tile-fly img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.tile-open.flip-hide { opacity: 0; }
+.gallery-exit { position: absolute; left: 0; right: 0; pointer-events: none; will-change: transform, opacity; }
+.gallery-exit > * { position: absolute; margin: 0; }
+/* Negative side margins and matching padding cover tile shadows without shifting text or adding blurred layers. */
 .group-title {
   position: sticky; top: calc(var(--bar-h) + var(--hist-h) - var(--hist-shift)); z-index: 5;
   display: flex; align-items: center; gap: 8px;
-  margin: 24px 0 6px; padding: 10px 0 8px;
+  margin: 24px -6px 6px; padding: 10px 6px 8px;
   font-size: var(--fs-md); font-weight: 600;
   background: color-mix(in srgb, var(--board) 78%, transparent);
   backdrop-filter: saturate(1.8) blur(12px); -webkit-backdrop-filter: saturate(1.8) blur(12px);
@@ -634,12 +664,28 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
   content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; pointer-events: none;
   box-shadow: inset 0 0 0 2px var(--outline); transition: box-shadow .2s;
 }
-.animate .tile { animation: tile-in .5s var(--ease) backwards; animation-delay: calc(min(var(--d, 0), 18) * 24ms); }
+.animate .tile:not(.tile-wait):not(.tile-done) { animation: tile-in .5s var(--ease) backwards; animation-delay: calc(min(var(--d, 0), 18) * 24ms); }
 @keyframes tile-in { from { opacity: 0; transform: translate(var(--sx, 0px), 12px) scale(0.98); } }
+.tile.tile-wait { opacity: 0; }
 .tile.landed { animation: landed .5s var(--spring) .35s 2; }
 @media (hover: hover) {
   .view-grid .tile:hover { transform: translate(-2px, -2px) rotate(-.6deg); box-shadow: var(--pop-lg); }
   .view-grid .tile:hover::after { box-shadow: inset 0 0 0 3px var(--pigment); }
+}
+@media (hover: hover) and (pointer: fine) {
+  /* Replace the flat hover rotate with pointer-driven 3D tilt and a diagonal sheen below controls. */
+  .view-grid .tile:hover { transform: none; }
+  .view-grid .tile.tilting {
+    transform: perspective(700px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-2px);
+    transition: transform .08s linear, box-shadow .3s var(--ease-out), background-color .2s;
+  }
+  .view-grid .tile::before {
+    content: ""; position: absolute; inset: -40%; z-index: 1; pointer-events: none;
+    background: linear-gradient(115deg, transparent 36%, rgba(255, 255, 255, 0.26) 48%, color-mix(in srgb, var(--pigment) 12%, rgba(255, 255, 255, 0.22)) 54%, transparent 64%);
+    opacity: 0; transform: translate(var(--gx, -30%), var(--gy, -30%));
+    transition: opacity .25s var(--ease-out);
+  }
+  .view-grid .tile.tilting::before { opacity: 1; }
 }
 .tile.is-new { animation: new-glow 2.4s var(--ease) 2; }
 @keyframes new-glow {
@@ -711,17 +757,6 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
 .view-grid .tile.selected .tile-open img { transform: scale(0.9); border-radius: 10px; }
 .tile.selected .tile-check { opacity: 1; transform: none; background: var(--accent); border-color: var(--outline); color: var(--pigment-ink); }
 .tile.selected .tile-check svg { animation: pop .35s var(--spring); }
-/* Picking a picture puffs out a little heart. */
-.tile-check::before {
-  content: ""; position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px;
-  background: var(--heart-img) center / contain no-repeat; opacity: 0; pointer-events: none;
-}
-.tile.hearted .tile-check::before { animation: heart-puff .8s var(--ease-out); }
-@keyframes heart-puff {
-  0% { opacity: 0; transform: translateY(0) scale(.4); }
-  25% { opacity: 1; transform: translate(-14px, -4px) scale(1.15); }
-  100% { opacity: 0; transform: translate(-38px, 4px) scale(.8) rotate(-20deg); }
-}
 .view-grid .tile.selected .tile-dl { visibility: hidden; }
 @keyframes pop { from { transform: scale(0); } }
 .selecting .tile-open { cursor: pointer; }
@@ -816,8 +851,9 @@ a.linkish { text-decoration: none; }
 .btn.loading svg { animation: spin .9s linear infinite; }
 
 /* ---------- floating bars ---------- */
+/* z-index 10 keeps floating controls above the history toolbar (6) and day headers (5), but below the open calendar (15) and header panels (20). */
 .selbar {
-  position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 30;
+  position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10;
   display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 18px;
   background: var(--raised); color: var(--ink); border: 2px solid var(--outline); border-radius: 999px;
   box-shadow: var(--pop-lg); max-width: calc(100vw - 32px);
@@ -831,16 +867,32 @@ a.linkish { text-decoration: none; }
 @keyframes bump { 50% { transform: scale(1.15); } }
 .selbar .btn { height: 36px; padding: 0 14px; box-shadow: var(--pop-sm); }
 .sel-icon {
-  display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%;
   background: none; color: inherit; cursor: pointer; transition: background-color .15s, transform .15s;
 }
 .sel-icon:hover { background: var(--pigment-soft); }
 .sel-icon:active { transform: scale(0.92); }
 
-.fresh { position: fixed; top: calc(var(--bar-h) + var(--hist-h) - var(--hist-shift) + 12px); left: 50%; transform: translateX(-50%); z-index: 25; animation: drop-in .45s var(--spring); }
-.fresh.leaving { animation: drop-out .2s var(--ease) forwards; }
-@keyframes drop-in { from { opacity: 0; transform: translate(-50%, -16px); } }
+/* Centred with translateX(-50%), so every keyframe on .fresh keeps that offset. */
+.fresh {
+  position: fixed; top: calc(var(--bar-h) + var(--hist-h) - var(--hist-shift) + 12px); left: 50%;
+  transform: translateX(-50%); transform-origin: 50% 80%; z-index: 10;
+  animation: drop-in .5s var(--spring);
+}
+.fresh.leaving { pointer-events: none; animation: drop-out .2s var(--ease) forwards; }
+.fresh.leaving.launching { animation: fresh-launch .38s var(--ease-out) forwards; }
+@keyframes drop-in {
+  from { opacity: 0; transform: translate(-50%, -36px) scale(.86); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
 @keyframes drop-out { to { opacity: 0; transform: translate(-50%, -16px); } }
+/* Stay opaque until 65% so the child arrow is clearly visible above the pill before both rise and fade. */
+@keyframes fresh-launch {
+  0% { opacity: 1; transform: translate(-50%, 0) scale(1); animation-timing-function: ease-in-out; }
+  20% { opacity: 1; transform: translate(-50%, 3px) scale(1.09, .84); animation-timing-function: var(--ease-out); }
+  65% { opacity: 1; transform: translate(-50%, -14px) scale(.94, 1.07); animation-timing-function: ease-in; }
+  100% { opacity: 0; transform: translate(-50%, -48px) scale(.86, 1.06); }
+}
 .fresh button {
   display: inline-flex; align-items: center; gap: 6px;
   border: 2px solid var(--outline); border-radius: 999px; padding: 5px 16px 5px 10px; background: var(--live); color: var(--live-ink);
@@ -848,19 +900,75 @@ a.linkish { text-decoration: none; }
   transition: transform .2s var(--spring);
 }
 .fresh button:hover { transform: translateY(-1px) scale(1.03); }
-.fresh button svg { animation: nudge 1.4s var(--ease) infinite; }
-@keyframes nudge { 50% { transform: translateY(-3px); } }
+.fresh.launching button { transform: none; transition: none; }
+/* Finite hop on arrival (cleared after animationend) and again on hover or focus; never runs forever. */
+.fresh.arriving:not(.leaving):not(.launching) button svg { animation: nudge .46s var(--ease) .42s 3; }
+.fresh:not(.leaving):not(.launching) button:is(:hover, :focus) svg { animation: nudge .46s var(--ease) 3; }
+.fresh.launching button svg { animation: fresh-arrow .38s var(--ease-out) forwards; }
+@keyframes nudge {
+  0%, 100% { transform: translateY(0); }
+  24% { transform: translateY(1px) scale(1.08, .92); }
+  56% { transform: translateY(-4px) scale(.94, 1.08); }
+  82% { transform: translateY(.5px); }
+}
+/* Switch from --live-ink to --pigment while crossing the pill's rim so the arrow stays readable over the page. */
+@keyframes fresh-arrow {
+  0% { opacity: 1; color: var(--live-ink); transform: translateY(0) scale(1); animation-timing-function: ease-in-out; }
+  20% { opacity: 1; color: var(--live-ink); transform: translateY(2px) scale(1.12, .85); animation-timing-function: ease-in; }
+  26% { opacity: 1; color: var(--live-ink); transform: translateY(-4px) scale(.94, 1.1); animation-timing-function: linear; }
+  40% { opacity: 1; color: var(--pigment); transform: translateY(-19px) scale(.88, 1.18); animation-timing-function: var(--ease-out); }
+  58% { opacity: 1; color: var(--pigment); transform: translateY(-27px) scale(.9, 1.12); animation-timing-function: ease-in; }
+  100% { opacity: 0; color: var(--pigment); transform: translateY(-36px) scale(.82, 1.12); }
+}
 
+/* Sticky before the footer: floats while scrolling, then rests in main's bottom padding above the footer icons. */
 .to-top {
-  position: fixed; right: max(20px, env(safe-area-inset-right)); bottom: max(24px, env(safe-area-inset-bottom)); z-index: 28;
-  display: grid; place-items: center; width: 42px; height: 42px; padding: 0;
+  position: sticky; bottom: max(24px, env(safe-area-inset-bottom)); z-index: 10;
+  align-self: flex-end; flex: none;
+  display: grid; place-items: center; width: 42px; height: 42px; margin: -42px max(20px, env(safe-area-inset-right)) 0 0; padding: 0;
   border: 2px solid var(--outline); border-radius: 50%; background: var(--raised); color: var(--ink);
-  box-shadow: var(--pop); cursor: pointer;
-  opacity: 0; visibility: hidden; transform: translateY(12px) scale(0.9);
+  box-shadow: var(--pop); cursor: pointer; transform-origin: 50% 80%;
+  opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(12px) scale(0.9);
   transition: opacity .25s, visibility .25s, transform .3s var(--spring), border-color .15s, color .15s;
 }
-.to-top.show { opacity: 1; visibility: visible; transform: none; }
+/* Reading progress ring inside the outline; --p is updated from onScroll with no transition so it tracks scroll 1:1. */
+.to-top::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; padding: 3px; pointer-events: none;
+  background: conic-gradient(var(--pigment) calc(var(--p, 0) * 1turn), color-mix(in srgb, var(--pigment) 16%, transparent) 0);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* Keep the arrow above the ring as it shoots out past the top edge. */
+.to-top svg { position: relative; }
+.to-top.show { opacity: 1; visibility: visible; pointer-events: auto; transform: none; }
 .to-top.show:hover { color: var(--pigment); transform: translateY(-2px); }
+.to-top.show.hop:not(.launch) svg { animation: nudge .46s var(--ease) 1; }
+.to-top.show.launch { animation: top-squash .46s var(--ease-out); }
+.to-top.show.launch svg { animation: top-arrow .46s var(--ease-out); }
+.to-top.fly { pointer-events: none; visibility: visible; animation: top-fly .32s var(--ease-out) forwards; }
+@keyframes top-squash {
+  0% { transform: scale(1); animation-timing-function: ease-in-out; }
+  14% { transform: translateY(2px) scale(1.14, .84); animation-timing-function: var(--ease-out); }
+  40% { transform: translateY(-4px) scale(.92, 1.1); animation-timing-function: ease-in-out; }
+  72% { transform: translateY(1px) scale(1.03, .97); animation-timing-function: ease-out; }
+  100% { transform: none; }
+}
+/* Clear the 21px rim at full opacity in --pigment, fade quickly, then bring a fresh arrow in from below. */
+@keyframes top-arrow {
+  0% { opacity: 1; color: inherit; transform: translateY(0) scale(1); animation-timing-function: ease-in-out; }
+  14% { opacity: 1; color: inherit; transform: translateY(3px) scale(1.12, .85); animation-timing-function: ease-in; }
+  20% { opacity: 1; color: inherit; transform: translateY(-4px) scale(.94, 1.12); animation-timing-function: linear; }
+  32% { opacity: 1; color: var(--pigment); transform: translateY(-22px) scale(.86, 1.2); animation-timing-function: var(--ease-out); }
+  46% { opacity: 1; color: var(--pigment); transform: translateY(-35px) scale(.9, 1.12); animation-timing-function: ease-in; }
+  60% { opacity: 0; color: var(--pigment); transform: translateY(-42px) scale(.84, 1.1); }
+  61% { opacity: 0; color: inherit; transform: translateY(14px) scale(.88, 1.1); animation-timing-function: var(--ease-out); }
+  85% { opacity: 1; color: inherit; transform: translateY(-2px) scale(.98, 1.03); animation-timing-function: ease-out; }
+  100% { opacity: 1; color: inherit; transform: translateY(0) scale(1); }
+}
+@keyframes top-fly {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(-32px) scale(.84); }
+}
 .has-selbar .to-top { bottom: 84px; }
 
 .toast {
@@ -1106,7 +1214,13 @@ a.linkish { text-decoration: none; }
   transition: background-color .15s, color .15s, transform .25s var(--spring);
 }
 .modal-x:hover { color: var(--ink); background: var(--pigment-soft); transform: rotate(90deg); }
-#notice-dialog { width: min(560px, calc(100vw - 32px)); }
+/* Pin the injected live regions inside the corner so their static position does not add 1px of overflow. */
+.modal > .sr-only { top: 0; left: 0; }
+#notice-dialog { width: min(560px, calc(100vw - 32px)); overflow: hidden; }
+/* Only the list scrolls, so the heading and action button stay visible on short viewports. */
+#notice-dialog[open] { display: flex; flex-direction: column; }
+#notice-dialog > .admin { min-height: 0; }
+#notice-dialog h2, #notice-dialog .modal-actions { flex: none; }
 #keys-dialog { width: min(440px, calc(100vw - 32px)); }
 
 .switch-row {
@@ -1158,7 +1272,8 @@ a.linkish { text-decoration: none; }
 .cookie-hint { margin: 0; color: var(--graphite); font-size: var(--fs-xs); }
 
 /* ---------- notices ---------- */
-.notice-scroll { max-height: min(62vh, 560px); overflow-y: auto; margin: 0 -24px; padding: 0 24px; overscroll-behavior: contain; }
+/* Inset from the dialog edge so the scrollbar stays clear of the border and rounded corners. */
+.notice-scroll { min-height: 0; max-height: min(62vh, 560px); overflow-y: auto; margin: 0 -16px; padding: 0 16px; overscroll-behavior: contain; }
 .notice { position: relative; padding: 14px 0; border-top: 1px dashed var(--line); }
 .notice.lead { padding-top: 2px; border-top: 0; }
 .notice h3 { margin: 4px 0 6px; font: 600 var(--fs-md) var(--display); overflow-wrap: anywhere; }
@@ -1347,6 +1462,11 @@ a.linkish { text-decoration: none; }
   .lb-nav.prev:hover:not(:disabled), .lb-nav.next:hover:not(:disabled) { transform: translateY(-50%); }
   .lb-stage.zoomed ~ .lb-nav { opacity: 0; pointer-events: none; }
   .selbar { bottom: max(12px, env(safe-area-inset-bottom)); }
+  /* Clear the 48px sticky day header on phones where the pill sits over the count and time range. */
+  .fresh { top: calc(var(--bar-h) + var(--hist-h) - var(--hist-shift) + 56px); }
+  /* Clear the back-to-top button both while floating and at rest above the footer (with or without .selbar). */
+  .toast { bottom: max(124px, calc(108px + env(safe-area-inset-bottom))); }
+  .has-selbar .toast { bottom: 196px; }
   .pager .jump { display: none; }
 }
 @media (max-width: 430px) {
@@ -1379,9 +1499,25 @@ a.linkish { text-decoration: none; }
   .seg { --seg-w: 26px; }
   .icon-btn { width: 30px; }
 }
+/* Keep the selection bar inside the viewport without squeezing 40px touch buttons: tighten <=430px (Chinese keeps labels from 375px up), icon-only <=540px in English and <=374px in any language, keeping spans for screen readers. */
+@media (max-width: 430px) {
+  .selbar { max-width: calc(100vw - 16px); gap: 2px; padding: 6px 4px 6px 10px; }
+  .selbar #sel-count { margin-right: 2px; }
+  .selbar .btn { padding: 0 10px; }
+}
+@media (max-width: 540px) {
+  :lang(en) .selbar .btn { position: relative; width: 36px; padding: 0; gap: 0; }
+  :lang(en) .selbar .btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+@media (max-width: 374px) {
+  .selbar #sel-count { font-size: var(--fs-sm); }
+  .selbar .btn { position: relative; width: 36px; padding: 0; gap: 0; }
+  .selbar .btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 /* Touch: every control stays at least 40px to tap, however tight the screen; this comes after the width rules above. */
 @media (pointer: coarse) {
   .icon-btn, .reel-btn, .reel-play, .sel-icon, .lb-btn, .now-nav { width: 40px; height: 40px; }
+  .selbar .btn { min-width: 40px; height: 40px; }
   .field select { height: 40px; }
   .seg { --seg-w: 40px; --seg-h: 40px; padding: 0; }
   .seg::before { top: 0; left: 0; }
@@ -1431,8 +1567,43 @@ a.linkish { text-decoration: none; }
 .tour-dots i { width: 7px; height: 7px; border-radius: 999px; background: var(--line); transition: width .3s var(--spring), background-color .3s; }
 .tour-dots i.on { width: 18px; background: var(--accent); }
 
+/* ---------- burst & number roll (gallery only) ---------- */
+.burst-layer { position: fixed; inset: 0; z-index: 90; overflow: hidden; pointer-events: none; }
+.burst { position: absolute; left: 0; top: 0; }
+.burst-p {
+  position: absolute; left: 0; top: 0; width: var(--s, 14px); height: var(--s, 14px);
+  background: var(--img) center / contain no-repeat; will-change: transform, opacity;
+  animation: burst-pop var(--t, 620ms) var(--ease-out) forwards;
+}
+@keyframes burst-pop {
+  0% { opacity: 0; transform: translate(0, 0) translate(-50%, -50%) scale(.35) rotate(0deg); }
+  18% { opacity: 1; }
+  68% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) translate(-50%, -50%) scale(.9) rotate(var(--r)); }
+}
+#brand .brand-mark.hop { animation: m-hop .55s var(--ease); }
+@keyframes m-hop {
+  0%, 100% { transform: none; }
+  18% { transform: translateY(1px) scale(1.1, .9); }
+  48% { transform: translateY(-9px) rotate(-6deg) scale(.94, 1.08); }
+  76% { transform: translateY(1px) scale(1.05, .96); }
+}
+/* clip preserves text baseline inside flex/grid items where overflow: hidden would shift it. */
+.num-roll { position: relative; display: grid; overflow: clip; font-style: normal; }
+.num-roll.num-down { --dir: -1; }
+.num-roll > i { grid-area: 1 / 1; font-style: normal; white-space: nowrap; }
+.num-old { position: absolute; left: 0; top: 0; animation: roll-out .3s var(--ease) forwards; }
+.num-new { animation: roll-in .3s var(--ease); }
+@keyframes roll-out { to { opacity: 0; transform: translateY(calc(var(--dir, 1) * -75%)); } }
+@keyframes roll-in { from { opacity: 0; transform: translateY(calc(var(--dir, 1) * 75%)); } }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
+  .gallery.stale-left, .gallery.stale-right { transform: none; }
+  .tile.tile-wait { opacity: 1; }
+}
+@media print {
+  .tile.tile-wait { opacity: 1 !important; }
 }
 
 /* Until the page is relabelled in the viewer's language (see i18n.js). */

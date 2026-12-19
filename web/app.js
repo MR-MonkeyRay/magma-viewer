@@ -165,6 +165,8 @@
     return fallback;
   }
 
+  const boardOrder = () => boards.items.slice().sort((a, b) => Number(b.id === boards.suggested) - Number(a.id === boards.suggested));
+
   function renderBoard() {
     const board = boards.items.find((b) => b.id === state.board);
     el.boardSwitch.hidden = boards.items.length < 2;
@@ -180,7 +182,7 @@
     else { all.removeAttribute('href'); all.setAttribute('aria-disabled', 'true'); }
     // Refreshing an open list should keep the keyboard on the same board.
     const focused = el.boardMenu.contains(document.activeElement) ? document.activeElement.dataset.board : '';
-    const items = boards.items.slice().sort((a, b) => Number(b.id === boards.suggested) - Number(a.id === boards.suggested));
+    const items = boardOrder();
     el.boardMenu.innerHTML = items.map((b) => {
       const current = b.id === state.board;
       const badge = (key) => `<em class="board-badge">${esc(t(key))}</em>`;
@@ -254,6 +256,8 @@
 
   function switchBoard(id, push = false) {
     if (push && id === state.board) { closeMenu(true); return; }
+    const order = state.board && id && state.board !== id ? boardOrder().map((b) => b.id) : [];
+    const nextSlide = order.length ? (Math.sign(order.indexOf(id) - order.indexOf(state.board)) || 1) : 0;
     if (push) {
       const url = new URL(boardURL(location.pathname + location.search, id), location.origin);
       history.pushState(null, '', url.pathname + url.search); // a new board starts on page one
@@ -268,6 +272,9 @@
     expectPop = false;
     loadSeq++;
     if (loadCtl) loadCtl.abort();
+    stopMoves();
+    revealKey = '';
+    slideDir = nextSlide;
     aim = null;
     tilesRun++;
     nearTiles.disconnect();
@@ -289,12 +296,14 @@
     awaitUntil = 0;
     stopVideo();
     closeDialog(el.videoDialog, true);
+    clearFx(); seen.total = 0; seen.latest = '';
     Object.assign(state, { board: id, page: 1, date: null, items: [], total: 0, pages: 1, latest: undefined, task: null, lastIndex: null });
     el.gallery.innerHTML = '';
     clearSelection();
     hide(el.fresh);
     el.now.hidden = true;
     el.nowImg.removeAttribute('src');
+    nowShown = '';
     delete el.now.dataset.name;
     delete el.now.dataset.thumb;
     el.empty.hidden = true;
@@ -323,10 +332,263 @@
   }
 
   // ---------- motion helpers ----------
+  const EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
+  const EASE_OUT = 'cubic-bezier(0, 0, 0.2, 1)';
+  const move = { seq: 0, layer: null, anims: [] };
+
   function replay(node, cls) {
     node.classList.remove(cls);
     void node.offsetWidth;
     node.classList.add(cls);
+  }
+
+  const galleryView = () => (el.gallery.matches('.skeleton') || el.gallery.querySelector('.load-error') ? ''
+    : el.gallery.classList.contains('view-list') ? 'list' : el.gallery.classList.contains('view-grid') ? 'grid' : '');
+  const inView = (r, pad = Math.max(240, innerHeight * 0.5)) => r.width > 0 && r.height > 0 && r.bottom > -pad && r.top < innerHeight + pad;
+  const imgSrc = (img) => (img && img.complete && img.naturalWidth ? (img.currentSrc || img.getAttribute('src') || '') : '');
+  const animFrom = (node, from, opts) => node.animate(
+    [from, { ...(from.opacity !== undefined && { opacity: 1 }), ...(from.transform !== undefined && { transform: 'none' }) }],
+    { easing: EASE, ...opts }
+  );
+  const placeBox = (node, rect, origin) => Object.assign(node.style, {
+    left: `${rect.left - origin.left}px`, top: `${rect.top - origin.top}px`, width: `${rect.width}px`, height: `${rect.height}px`,
+  });
+
+  function makeLayer(cls) {
+    const node = Object.assign(document.createElement('div'), { className: cls, inert: true });
+    node.setAttribute('aria-hidden', 'true');
+    return node;
+  }
+
+  function stopMoves() {
+    clearTilt();
+    move.seq++;
+    for (const a of move.anims) a.cancel();
+    move.anims = [];
+    if (move.layer) { move.layer.remove(); move.layer = null; }
+    el.gallery.querySelectorAll('.tile-open.flip-hide').forEach((n) => n.classList.remove('flip-hide'));
+  }
+
+  function trackMoves(anims, layer = null) {
+    if (!anims.length) return;
+    const seq = ++move.seq;
+    move.layer = layer;
+    move.anims = anims;
+    Promise.allSettled(anims.map((a) => a.finished)).then(() => { if (seq === move.seq) stopMoves(); });
+  }
+
+  function picBox(tile, view) {
+    const open = tile.querySelector('.tile-open');
+    const img = open.querySelector('img');
+    // Selected grid tiles shrink their image to 0.9 inside .tile-open; measure the visible picture.
+    const r = view === 'grid' && tile.classList.contains('selected') ? img.getBoundingClientRect() : null;
+    return { open, img, rect: r && r.width > 1 ? r : open.getBoundingClientRect() };
+  }
+
+  function captureFlip() {
+    const oldView = galleryView();
+    if (!oldView) return null;
+    const viewChanged = oldView !== state.view;
+    const rects = new Map();
+    // Read mid-flight picture boxes first so rapid view toggles reverse from their visual position.
+    if (viewChanged && move.layer?.classList.contains('gallery-flip')) {
+      for (const fly of move.layer.querySelectorAll('.tile-fly[data-name]')) {
+        const rect = fly.getBoundingClientRect();
+        if (inView(rect)) rects.set(fly.dataset.name, { rect, src: fly.querySelector('img')?.getAttribute('src') || '' });
+      }
+    }
+    for (const tile of el.gallery.querySelectorAll('.tile[data-name]')) {
+      const name = tile.dataset.name;
+      if (rects.has(name)) continue;
+      const r = tile.getBoundingClientRect();
+      if (!inView(r)) continue;
+      if (!viewChanged) { rects.set(name, r); continue; }
+      const pic = picBox(tile, oldView);
+      if (pic.rect.width > 0) rects.set(name, { rect: pic.rect, src: imgSrc(pic.img) });
+    }
+    return rects.size ? { viewChanged, rects } : null;
+  }
+
+  function playFlip({ viewChanged, rects }) {
+    const galleryRect = viewChanged ? el.gallery.getBoundingClientRect() : null;
+    const moves = [];
+    const enters = [];
+    for (const tile of el.gallery.querySelectorAll('.tile[data-name]')) {
+      const r = tile.getBoundingClientRect();
+      if (!inView(r)) continue;
+      const old = rects.get(tile.dataset.name);
+      if (!old) {
+        if (r.bottom > 0 && r.top < innerHeight) enters.push(tile);
+      } else if (viewChanged) {
+        const pic = picBox(tile, state.view);
+        if (pic.rect.width > 0) moves.push({ tile, open: pic.open, from: old.rect, to: pic.rect, src: old.src || imgSrc(pic.img) });
+      } else if (Math.abs(old.left - r.left) >= 0.5 || Math.abs(old.top - r.top) >= 0.5) {
+        moves.push({ tile, dx: old.left - r.left, dy: old.top - r.top });
+      }
+    }
+
+    const anims = [];
+    let layer = null;
+    if (viewChanged && moves.length) {
+      // Grid and list aspect ratios differ sharply; fly only the pictures so text never scales.
+      layer = makeLayer('gallery-flip');
+      const toList = state.view === 'list';
+      for (const m of moves) {
+        const { from, to } = m;
+        const fly = Object.assign(document.createElement('div'), { className: 'tile-fly' });
+        fly.dataset.name = m.tile.dataset.name;
+        placeBox(fly, to, galleryRect);
+        if (m.src) fly.appendChild(Object.assign(document.createElement('img'), { src: m.src, alt: '' }));
+        layer.appendChild(fly);
+        m.open.classList.add('flip-hide');
+        anims.push(animFrom(fly, { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` }, { duration: 340 }));
+        anims.push(animFrom(m.tile, toList ? { opacity: 0, transform: 'translateX(-10px)' } : { opacity: 0 },
+          { duration: toList ? 260 : 180, delay: toList ? 60 : 160, easing: toList ? EASE : EASE_OUT, fill: 'backwards' }));
+      }
+      el.gallery.appendChild(layer);
+    } else {
+      for (const m of moves) anims.push(animFrom(m.tile, { transform: `translate(${m.dx}px, ${m.dy}px)` }, { duration: 360 }));
+    }
+    for (const [k, tile] of enters.entries()) {
+      anims.push(animFrom(tile, { opacity: 0, transform: 'translateY(12px) scale(0.97)' }, { duration: 280, delay: Math.min(k, 5) * 12, fill: 'backwards' }));
+    }
+    for (const m of moves) seenTiles.add(m.tile.dataset.name);
+    for (const tile of enters) seenTiles.add(tile.dataset.name);
+    trackMoves(anims, layer);
+  }
+
+  // Snapshot visible tiles/headers so old content slides out while new content enters immediately.
+  function captureSlideExit() {
+    const oldView = galleryView();
+    if (!oldView) return null;
+    const galleryRect = el.gallery.getBoundingClientRect();
+    const { opacity, transform } = getComputedStyle(el.gallery);
+    const op = parseFloat(opacity);
+    const startX = transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m41 : 0;
+    const exit = makeLayer(`gallery-exit view-${oldView}${el.gallery.classList.contains('selecting') ? ' selecting' : ''}`);
+    exit.style.setProperty('--tile-ratio', el.gallery.style.getPropertyValue('--tile-ratio'));
+    for (const node of el.gallery.querySelectorAll('.group-title, .tile')) {
+      const r = node.getBoundingClientRect();
+      if (!inView(r, 120)) continue;
+      const clone = node.cloneNode(true);
+      clone.classList.remove('landed', 'is-new');
+      placeBox(clone, r, galleryRect);
+      exit.appendChild(clone);
+    }
+    return exit.children.length ? { exit, startOpacity: Number.isFinite(op) ? op : 1, startX } : null;
+  }
+
+  function playSlide(exitSnap, dir, nowFresh) {
+    const anims = [];
+    let layer = null;
+    if (exitSnap) {
+      layer = exitSnap.exit;
+      layer.style.top = `${el.gallery.offsetTop}px`;
+      el.history.insertBefore(layer, el.gallery);
+      anims.push(layer.animate(
+        [{ opacity: exitSnap.startOpacity, transform: `translateX(${exitSnap.startX}px)` }, { opacity: 0, transform: `translateX(${-dir * 96}px)` }],
+        { duration: 240, easing: EASE_OUT, fill: 'forwards' }
+      ));
+    }
+    const slideIn = (node, dist, delay = 0) => {
+      // End CSS fade-up early so it does not keep running after a directional WAAPI slide.
+      node.getAnimations().forEach((a) => { if (a.animationName === 'fade-up') a.finish(); });
+      anims.push(animFrom(node, { opacity: 0, transform: `translateX(${dir * dist}px)` },
+        { duration: 340, delay, fill: delay ? 'backwards' : 'none' }));
+    };
+    if (nowFresh && !el.now.hidden) slideIn(el.now, 72);
+    if (state.items.length) slideIn(el.gallery, 96, !exitSnap && nowFresh && !el.now.hidden ? 30 : 0);
+    else if (!el.empty.hidden) slideIn(el.empty, 64);
+    trackMoves(anims, layer);
+  }
+
+  const seenTiles = new Set();
+  let revealKey = '';
+  // Use IO's own geometry so render() adds no extra forced layout; tiles stay visible unless IO confirms it can reveal them.
+  const revealObs = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+    if (reduced()) { clearReveal(); return; }
+    const show = [];
+    for (const { target: tile, isIntersecting, boundingClientRect, rootBounds } of entries) {
+      const name = tile.dataset.name;
+      const below = boundingClientRect.top >= (rootBounds ? rootBounds.bottom : innerHeight);
+      if (tile.classList.contains('tile-wait')) {
+        if (!isIntersecting && below) continue;
+        tile.classList.replace('tile-wait', 'tile-done');
+        if (isIntersecting) show.push(tile);
+      } else if (!isIntersecting && below && !seenTiles.has(name) && !tile.classList.contains('landed')) {
+        tile.classList.add('tile-wait');
+        continue;
+      }
+      seenTiles.add(name);
+      revealObs.unobserve(tile);
+    }
+    for (const [k, tile] of show.entries()) {
+      animFrom(tile, { opacity: 0, transform: 'translateY(18px) scale(0.96)' }, { duration: 340, delay: Math.min(k, 6) * 28, fill: 'backwards' });
+    }
+  }) : null;
+
+  function clearReveal() {
+    revealObs?.disconnect();
+    el.gallery.querySelectorAll('.tile.tile-wait').forEach((t) => t.classList.replace('tile-wait', 'tile-done'));
+  }
+
+  function observeReveal() {
+    if (!revealObs || reduced() || state.lbIndex >= 0) return;
+    for (const tile of el.gallery.querySelectorAll('.tile[data-name]')) {
+      if (!seenTiles.has(tile.dataset.name)) revealObs.observe(tile);
+    }
+  }
+
+  const fineHover = window.matchMedia('(hover: hover) and (pointer: fine)');
+  const tilt = { tile: null, rect: null, raf: 0, x: 0, y: 0, next: null };
+  const canTilt = () => state.view === 'grid' && fineHover.matches && !reduced() && state.lbIndex < 0;
+  const inRect = (r, x, y) => r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+
+  function clearTilt(instant = false) {
+    cancelAnimationFrame(tilt.raf);
+    tilt.raf = 0;
+    tilt.next = null;
+    tilt.rect = null;
+    const tile = tilt.tile;
+    if (!tile) return;
+    tilt.tile = null;
+    tile.classList.remove('tilting');
+    for (const p of ['--rx', '--ry', '--gx', '--gy']) tile.style.removeProperty(p);
+    // Finish the return transition synchronously before FLIP or lightbox measures this card.
+    if (instant) tile.getAnimations().forEach((a) => { if (a instanceof CSSTransition) a.finish(); });
+  }
+
+  function applyTilt() {
+    tilt.raf = 0;
+    const tile = tilt.next;
+    if (!tile || !canTilt() || move.anims.length) { clearTilt(); return; }
+    let r = tilt.rect;
+    if (tile !== tilt.tile) {
+      // Cache the flat rect once before tilting so perspective shrink never causes edge jitter.
+      r = tile.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      if (tilt.tile) clearTilt();
+      tilt.tile = tile;
+      tilt.rect = r;
+    }
+    const nx = Math.max(-1, Math.min(1, ((tilt.x - r.left) / r.width) * 2 - 1));
+    const ny = Math.max(-1, Math.min(1, ((tilt.y - r.top) / r.height) * 2 - 1));
+    tile.classList.add('tilting');
+    tile.style.setProperty('--rx', `${(-ny * 6).toFixed(2)}deg`);
+    tile.style.setProperty('--ry', `${(nx * 6).toFixed(2)}deg`);
+    tile.style.setProperty('--gx', `${(nx * 22).toFixed(1)}%`);
+    tile.style.setProperty('--gy', `${(ny * 22).toFixed(1)}%`);
+  }
+
+  function onGalleryPointer(e) {
+    if (e.type !== 'pointermove' || e.pointerType !== 'mouse' || !canTilt()) { clearTilt(); return; }
+    let tile = e.target.closest('.tile[data-name]');
+    if (!tile && tilt.tile && inRect(tilt.rect, e.clientX, e.clientY)) tile = tilt.tile;
+    if (!tile) { clearTilt(); return; }
+    tilt.next = tile;
+    tilt.x = e.clientX;
+    tilt.y = e.clientY;
+    if (!tilt.raf) tilt.raf = requestAnimationFrame(applyTilt);
   }
 
   // Runs fn once node's own animation ends, with a timeout in case it never starts.
@@ -344,21 +606,25 @@
     node.addEventListener('animationend', onEnd);
   }
 
+  const hideSeq = new WeakMap(); // invalidates stale afterAnimation callbacks across show/hide cycles
   function show(node) {
-    node.classList.remove('leaving');
+    hideSeq.set(node, (hideSeq.get(node) || 0) + 1);
+    node.classList.remove('leaving', 'launching');
     node.hidden = false;
   }
 
   // Plays the node's .leaving animation, then hides it unless it was shown again meanwhile.
   function hide(node, then) {
     if (node.hidden || node.classList.contains('leaving')) return;
+    const seq = (hideSeq.get(node) || 0) + 1;
+    hideSeq.set(node, seq);
     node.classList.add('leaving');
     afterAnimation(node, () => {
-      if (!node.classList.contains('leaving')) return;
-      node.classList.remove('leaving');
+      if (hideSeq.get(node) !== seq) return;
+      node.classList.remove('leaving', 'launching', 'arriving');
       node.hidden = true;
       if (then) then();
-    });
+    }, node.classList.contains('launching') ? 1000 : undefined);
   }
 
   function openDialog(d) {
@@ -376,6 +642,114 @@
       d.classList.remove('closing');
       d.close();
     }, 250);
+  }
+
+  // ---------- burst & number roll ----------
+  const BURST_SHAPES = ['var(--heart-img)', 'var(--star)', 'var(--sparkle)'];
+  let burstLayer = null, hopTimer = 0;
+  let landing = null; // pending hero celebration after clicking #fresh-btn: { armed, timer, onImg }
+  let topLaunchTimer = 0, topFly = null, topFlySeq = 0; // #to-top click animation and upward exit state
+  const bursts = [], rolls = new Map(), seen = { total: 0, latest: '' };
+  function clearLanding() {
+    if (!landing) return;
+    clearTimeout(landing.timer);
+    if (landing.onImg) el.nowImg.removeEventListener('load', landing.onImg);
+    landing = null;
+  }
+  // Celebrates the hero once per pill click once at the top and once the new picture is drawn.
+  function checkLanding() {
+    if (!landing || !landing.armed) return;
+    if (reduced() || document.hidden || !onFirstPage() || el.now.hidden) { clearLanding(); return; }
+    if (window.scrollY > 8) return;
+    if (!el.now.dataset.name || nowShown !== el.now.dataset.name) return;
+    if (!el.nowImg.complete || !el.nowImg.naturalWidth) {
+      if (!landing.onImg) { landing.onImg = checkLanding; el.nowImg.addEventListener('load', landing.onImg); }
+      return;
+    }
+    markCached(el.now);
+    clearLanding();
+    celebrateNew();
+  }
+  function clearTopLaunch() {
+    clearTimeout(topLaunchTimer);
+    topLaunchTimer = 0;
+    el.toTop.classList.remove('launch');
+  }
+  function clearTopFly() {
+    if (!topFly) return;
+    clearTimeout(topFly.timer);
+    topFly = null;
+  }
+  function clearTopFx() {
+    clearTopLaunch();
+    clearTopFly();
+    topFlySeq++;
+    el.toTop.classList.remove('fly', 'hop');
+  }
+  function dropBurst(b) {
+    clearTimeout(b.t); b.g.remove();
+    const i = bursts.indexOf(b); if (i >= 0) bursts.splice(i, 1);
+    if (!bursts.length && burstLayer) { burstLayer.remove(); burstLayer = null; }
+  }
+  function clearFx() {
+    while (bursts.length) dropBurst(bursts[0]);
+    clearTimeout(hopTimer);
+    $('#brand .brand-mark')?.classList.remove('hop');
+    for (const r of [...rolls.values()]) r.stop();
+    clearLanding();
+    el.fresh.classList.remove('arriving');
+    if (el.fresh.classList.contains('launching')) {
+      hideSeq.set(el.fresh, (hideSeq.get(el.fresh) || 0) + 1);
+      el.fresh.classList.remove('leaving', 'launching');
+      el.fresh.hidden = true;
+    }
+    clearTopFx();
+  }
+  function burst(x, y, count = 10, spread = 44) {
+    if (reduced() || document.hidden) return;
+    if (!burstLayer) { burstLayer = makeLayer('burst-layer'); document.body.appendChild(burstLayer); }
+    while (bursts.length >= 4) dropBurst(bursts[0]);
+    const g = Object.assign(document.createElement('div'), { className: 'burst' });
+    g.style.transform = `translate(${x}px, ${y}px)`;
+    let maxDur = 0;
+    for (let k = 0; k < count; k++) {
+      const p = Object.assign(document.createElement('i'), { className: 'burst-p' });
+      const a = (Math.PI * 2 * k) / count + (Math.random() - 0.5) * 0.45, d = spread * (0.6 + Math.random() * 0.55);
+      const dur = Math.round(520 + Math.random() * 200);
+      maxDur = Math.max(maxDur, dur);
+      p.style.cssText = `--dx:${(Math.cos(a) * d).toFixed(1)}px;--dy:${(Math.sin(a) * d - 10).toFixed(1)}px;--r:${((Math.random() - 0.5) * 90).toFixed(1)}deg;--s:${(11 + Math.random() * 7).toFixed(1)}px;--t:${dur}ms;--img:${BURST_SHAPES[k % 3]}`;
+      g.appendChild(p);
+    }
+    burstLayer.appendChild(g);
+    const b = { g };
+    b.t = setTimeout(() => dropBurst(b), maxDur + 60);
+    bursts.push(b);
+  }
+  // Keyboard-triggered clicks carry no pointer coordinates (detail === 0); burst from the control's centre then.
+  function burstFrom(node, e, count, spread) {
+    if (!node || !node.isConnected) return;
+    if (e && e.detail > 0 && (e.clientX || e.clientY)) { burst(e.clientX, e.clientY, count, spread); return; }
+    const r = node.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) burst(r.left + r.width / 2, r.top + r.height / 2, count, spread);
+  }
+  function celebrateNew() {
+    if (reduced() || document.hidden) return;
+    const mark = $('#brand .brand-mark');
+    if (mark) { replay(mark, 'hop'); clearTimeout(hopTimer); hopTimer = setTimeout(() => mark.classList.remove('hop'), 600); }
+    const r = state.lbIndex < 0 && !document.querySelector('dialog[open]') && visibleRect(el.nowImg);
+    if (!r) return;
+    const top = Math.max(r.top, el.bar.offsetHeight), bot = Math.min(r.bottom, innerHeight);
+    if (bot - top >= 24) burst(r.left + r.width / 2, (top + bot) / 2, 12, 76);
+  }
+  // Keeps the final value in .sr-only so screen readers never read the outgoing number, then restores plain text.
+  function rollText(node, from, to, dir = 1) {
+    rolls.get(node)?.stop();
+    if (reduced() || document.hidden || !from || from === to) { node.textContent = to; return; }
+    node.innerHTML = `<i class="sr-only">${esc(to)}</i><i class="num-roll${dir < 0 ? ' num-down' : ''}" aria-hidden="true"><i class="num-old">${esc(from)}</i><i class="num-new">${esc(to)}</i></i>`;
+    let done = false;
+    const stop = () => { if (done) return; done = true; clearTimeout(t); rolls.delete(node); if (node.isConnected) node.textContent = to; };
+    const t = setTimeout(stop, 340);
+    rolls.set(node, { val: to, stop });
   }
 
   let busyCount = 0;
@@ -638,7 +1012,7 @@
   // around names a picture whose page to show instead; guard, when given, must still hold when the
   // answer arrives or nothing is shown.
   // date (YYYY-MM-DD in the viewer's zone) does the same for the first picture of a day.
-  async function load({ scroll = false, silent = false, around = '', date = '', guard = null, to = {} } = {}) {
+  async function load({ scroll = false, silent = false, flip = false, around = '', date = '', guard = null, to = {} } = {}) {
     if (!state.board) { renderNoBoards(); return false; }
     const seq = ++loadSeq;
     if (loadCtl) loadCtl.abort();
@@ -650,7 +1024,11 @@
       aim = want;
       foreground++;
       if (!state.items.length) renderSkeleton();
-      else el.gallery.classList.add('stale');
+      else {
+        el.gallery.classList.add('stale');
+        el.gallery.classList.toggle('stale-left', slideDir > 0 && !reduced());
+        el.gallery.classList.toggle('stale-right', slideDir < 0 && !reduced());
+      }
       busy(true);
     }
     const before = silent ? new Set(state.items.map((it) => it.name)) : null;
@@ -688,7 +1066,7 @@
         if (i >= 0) { state.lbIndex = i; updateLightboxMeta(); renderCmp(); } // its older neighbour may have changed
         else { state.lbIndex = Math.max(0, Math.min(state.lbIndex, state.items.length - 1)); lost = true; }
       }
-      render({ animate: !silent, slide: silent ? 0 : slideDir });
+      render({ animate: !silent, flip: silent || flip, slide: silent ? 0 : slideDir });
       if (before && before.size) markNew(before);
       if (scroll) scrollToTop();
       // The picture left this page: step() opens the right one itself; otherwise show the nearest one.
@@ -706,7 +1084,7 @@
       if (seq === loadSeq) {
         aim = null;
         slideDir = 0;
-        el.gallery.classList.remove('stale');
+        el.gallery.classList.remove('stale', 'stale-left', 'stale-right');
         renderControls(); // the size menu shows what was picked, loaded or not
       }
       schedulePoll();
@@ -714,11 +1092,11 @@
   }
 
   let slideDir = 0; // pages slide in from the side they were reached from
-  function go(page, to = {}) {
+  function go(page, to = {}, { flip = false } = {}) {
     leaveRoute();
-    slideDir = Math.sign(page - state.page);
+    slideDir = flip ? 0 : Math.sign(page - state.page);
     state.lastIndex = null;
-    return load({ scroll: true, to: { page, turn: true, hash: 'push', ...to } });
+    return load({ scroll: true, flip: flip || slideDir === 0, to: { page, turn: true, hash: 'push', ...to } });
   }
 
   // Every change of route bumps this, so a day or picture still being looked up is dropped once the viewer moved on.
@@ -727,6 +1105,7 @@
   let linking = false; // openLinked is opening the lightbox, as opposed to a click
   let linkFailedRestore = false; // the last picture link failed to load while being restored
   function leaveRoute() {
+    clearLanding();
     ++routeSeq;
     if (state.lbIndex < 0) { lbHistory = false; lbRestore = 0; } // a link still being restored no longer owns the entry
   }
@@ -734,6 +1113,7 @@
   // Shows the page holding a day, scrolled to its first picture.
   async function goDate(key, push = true) {
     leaveRoute();
+    if (state.items.length) slideDir = 0; // keep switchBoard's slide direction when landing on a board's #date=
     const seq = routeSeq;
     state.lastIndex = null;
     const ok = await load({ date: key, guard: () => seq === routeSeq, to: { hash: push ? 'push' : 'write' } });
@@ -792,6 +1172,8 @@
 
   // ---------- rendering ----------
   function renderSkeleton() {
+    stopMoves();
+    revealObs?.disconnect();
     el.gallery.className = `gallery view-${state.view} skeleton`;
     const n = Math.min(state.size, 12);
     el.gallery.innerHTML = `<div class="tiles">${'<figure class="tile"><div class="tile-open"></div></figure>'.repeat(n)}</div>`;
@@ -799,6 +1181,8 @@
   }
 
   function renderError(e) {
+    stopMoves();
+    revealObs?.disconnect();
     el.gallery.className = 'gallery';
     el.gallery.innerHTML = `<div class="load-error"><svg class="mascot" aria-hidden="true"><use href="#mascot-oops"/></svg>
       <p>${esc(t('load.failed', { msg: e.message }))}</p>
@@ -846,7 +1230,7 @@
     const name = esc(it.name);
     const list = state.view === 'list';
     const thumb = boardURL(`/thumb/${enc(it.name)}`);
-    return `<figure class="tile${sel ? ' selected' : ''}" data-i="${i}" style="--d:${i}">
+    return `<figure class="tile${sel ? ' selected' : ''}" data-i="${i}" data-name="${name}" style="--d:${i}">
       <button type="button" class="tile-check" aria-label="${esc(t('tile.selectAt', { time: fmtFull(d) }))}" aria-pressed="${sel}"><svg><use href="#i-check"/></svg></button>
       <button type="button" class="tile-open" aria-label="${esc(t('tile.view', { time: fmtFull(d) }))}" title="${esc(fmtFull(d))}"><img decoding="async" ${thumbsSeen.has(thumb) ? 'src' : 'data-src'}="${esc(thumb)}"${it.w ? ` width="${it.w}" height="${it.h}"` : ''} alt=""></button>
       <figcaption class="tile-cap">
@@ -864,6 +1248,7 @@
   function renderNow() {
     const latest = onFirstPage() ? state.latest : null;
     if (latest === undefined) return; // the first page has not arrived: keep the placeholder
+    const wasHidden = el.now.hidden || el.now.classList.contains('pending');
     el.now.classList.remove('pending');
     el.now.hidden = !latest;
     if (!latest) {
@@ -884,9 +1269,13 @@
     if (!live && focused === more) el.nowBack.focus({ preventScroll: true });
     if (live && focused === el.nowBack) (more.offsetParent ? more : $('#now-zoom')).focus({ preventScroll: true });
     renderNowDay(d);
+    const arrived = live && !reel.playing && !reel.dragging && !!seen.latest && seen.latest !== latest.name;
+    if (live) seen.latest = latest.name;
+    const nextTime = fmtHM(d), prevRoll = rolls.get(el.nowTime), prevTime = prevRoll ? prevRoll.val : el.nowTime.textContent;
     el.nowTime.dateTime = shown.time;
     el.nowTime.title = fmtFull(d);
-    el.nowTime.textContent = fmtHM(d);
+    if (arrived && !wasHidden && prevTime && prevTime !== nextTime) rollText(el.nowTime, prevTime, nextTime, 1);
+    else if (!(prevRoll && prevRoll.val === nextTime && !wasHidden)) { prevRoll?.stop(); el.nowTime.textContent = nextTime; }
     el.nowAgo.dataset.ago = shown.time;
     el.nowAgo.textContent = fmtAgo(d, false); // the short form tickTimes keeps it in (no data-saved)
     const idx = reel.items.findIndex((it) => it.name === shown.name);
@@ -910,6 +1299,7 @@
       el.now.dataset.name = shown.name;
       if (shown.w) { el.nowImg.width = shown.w; el.nowImg.height = shown.h; }
       el.nowImg.src = frame;
+      nowShown = shown.name;
       return;
     }
     // A thumbnail shown by scrubbing or smooth playback is replaced by the preview once the picture holds still.
@@ -930,16 +1320,21 @@
       nowWaits = false;
       if (shown.w) { el.nowImg.width = shown.w; el.nowImg.height = shown.h; }
       el.nowImg.src = src;
-      if (first || scrubbing || upgrade || !live) { markCached(el.now); return; }
+      nowShown = shown.name;
+      if (first || scrubbing || upgrade || !live) { markCached(el.now); checkLanding(); return; }
       replay(el.now, 'updated');
       if (!reduced()) {
         el.nowImg.animate([{ opacity: 0.3, filter: 'blur(8px)' }, { opacity: 1, filter: 'blur(0)' }], { duration: 700, easing: 'ease-out' });
       }
+      // While a pill click is in flight or scrolling up, defer celebration to checkLanding() so it plays once at the top.
+      if (landing) checkLanding();
+      else if (arrived) celebrateNew();
     };
     if (first) {
       if (shown.w) { el.nowImg.width = shown.w; el.nowImg.height = shown.h; }
       el.nowImg.src = thumb;
-    } else if (scrubbing && !upgrade) el.nowImg.src = thumb;
+      nowShown = shown.name;
+    } else if (scrubbing && !upgrade) { el.nowImg.src = thumb; nowShown = shown.name; }
     // Dragging along the strip passes many pictures: the preview waits until it is let go (see endReelDrag).
     nowWaits = !reel.dragging;
     if (reel.dragging) { el.now.dataset.thumb = shown.name; return; }
@@ -954,6 +1349,8 @@
         nowWaits = false;
         el.now.dataset.thumb = shown.name;
         if (el.nowImg.getAttribute('src') !== thumb) el.nowImg.src = thumb;
+        nowShown = shown.name;
+        checkLanding();
       });
     };
     if (first) afterHero(loadPreview); else loadPreview();
@@ -964,6 +1361,7 @@
   let nowVer = 0; // see renderNow
   let nowPic = null; // the preview loading for the big picture
   let nowWaits = false; // that preview, or its turn to load, is still to come
+  let nowShown = ''; // picture currently assigned to el.nowImg.src
   const REEL_SPEEDS = [0.5, 1, 2, 4];
   const REEL_FRAME = 140; // ms per picture at 1×
   // Playback quality: the 480px thumbnail, the 1600px preview (default) or the original file. Larger frames take
@@ -1473,9 +1871,15 @@
     const from = (state.page - 1) * state.size + 1;
     const to = from + state.items.length - 1;
     const since = overview.first ? new Date(overview.first) : null;
-    el.summary.innerHTML = state.total
-      ? `<strong>${fmtNum(state.total)}</strong> ${t('summary.images', { n: state.total })}${since ? `<span>${t('summary.since', { date: fmtMonthDay(since) })}</span>` : ''}${state.pages > 1 ? `<span>${t('summary.range', { from: fmtNum(from), to: fmtNum(to) })}</span>` : ''}`
-      : '';
+    const prevTotal = seen.total, prevStrong = el.summary.firstElementChild, active = prevStrong && rolls.get(prevStrong);
+    seen.total = state.total;
+    const num = state.total ? fmtNum(state.total) : '';
+    const rest = state.total ? ` ${t('summary.images', { n: state.total })}${since ? `<span>${t('summary.since', { date: fmtMonthDay(since) })}</span>` : ''}${state.pages > 1 ? `<span>${t('summary.range', { from: fmtNum(from), to: fmtNum(to) })}</span>` : ''}` : '';
+    // Keep a rolling <strong> connected when loadOverview() refreshes the suffix right after load().
+    if (active && active.val === num) { while (prevStrong.nextSibling) prevStrong.nextSibling.remove(); prevStrong.insertAdjacentHTML('afterend', rest); return; }
+    active?.stop();
+    el.summary.innerHTML = state.total ? `<strong>${num}</strong>${rest}` : '';
+    if (prevStrong && prevTotal > 0 && state.total > 0 && state.total !== prevTotal) rollText(el.summary.firstElementChild, fmtNum(prevTotal), num, state.total - prevTotal);
   }
 
   // A day can run across pages: the header gives the whole day's count and this page's share of it.
@@ -1496,14 +1900,25 @@
     });
   }
 
-  // slide is the direction a new page arrives from; view and grouping changes animate in place.
-  function render({ animate = false, slide = 0 } = {}) {
+  // slide is the direction a new page or board arrives from; flip moves surviving cards across layout changes.
+  function render({ animate = false, slide = 0, flip = false } = {}) {
+    clearTilt(true);
+    revealObs?.disconnect();
+    const key = `${state.board}|${state.page}`;
+    if (key !== revealKey) { revealKey = key; seenTiles.clear(); }
+    const canMove = !reduced() && state.lbIndex < 0;
+    const useSlide = canMove && !!slide;
+    const exitSnap = useSlide ? captureSlideExit() : null;
+    const flipSnap = canMove && !useSlide && flip ? captureFlip() : null;
+    stopMoves();
+    // Also true after renderSkeleton() unhid #now with .pending during a board switch.
+    const nowFresh = el.now.hidden || el.now.classList.contains('pending');
     el.gallery.style.setProperty('--sx', `${slide * 28}px`);
     renderTask();
     renderNow();
     renderSummary();
-
-    el.gallery.className = `gallery view-${state.view}${selecting() ? ' selecting' : ''}${animate ? ' animate' : ''}`;
+    // Avoid stacking CSS .animate tile-in on top of FLIP or directional slide transitions.
+    el.gallery.className = `gallery view-${state.view}${selecting() ? ' selecting' : ''}${animate && !useSlide && !flipSnap ? ' animate' : ''}`;
     // Grid tiles follow the page's typical aspect ratio (magma canvases are 16:9).
     const ratios = state.items.filter((it) => it.w).map((it) => it.w / it.h).sort((x, y) => x - y);
     const ratio = ratios.length ? ratios[ratios.length >> 1] : 1;
@@ -1536,6 +1951,11 @@
     renderPager();
     renderControls();
     renderSelection();
+
+    if (useSlide) playSlide(exitSnap, slide, nowFresh);
+    else if (flipSnap) playFlip(flipSnap);
+    if (animate || useSlide || flip) observeReveal();
+    onScroll();
   }
 
   function markNew(before) {
@@ -1607,17 +2027,17 @@
     if (state.view === v) return;
     state.view = v;
     store.set('view', v);
-    render({ animate: true });
+    render({ animate: true, flip: true });
   }
 
   async function toggleSort() {
-    if (await go(1, { sort: (aim || state).sort === 'desc' ? 'asc' : 'desc' })) toast(t(state.sort === 'desc' ? 'sort.desc' : 'sort.asc'));
+    if (await go(1, { sort: (aim || state).sort === 'desc' ? 'asc' : 'desc' }, { flip: true })) toast(t(state.sort === 'desc' ? 'sort.desc' : 'sort.asc'));
   }
 
   function toggleGroup() {
     state.group = !state.group;
     store.set('group', state.group ? '1' : '0');
-    render({ animate: true });
+    render({ animate: true, flip: true });
   }
 
   function toggleTheme() {
@@ -1686,6 +2106,7 @@
   function renderSelection() {
     const n = state.selected.size;
     const bar = selecting();
+    if (bar && !el.gallery.classList.contains('selecting')) clearTilt();
     el.gallery.classList.toggle('selecting', bar);
     el.selectMode.setAttribute('aria-pressed', String(bar));
     if (bar) show(el.selbar); else hide(el.selbar);
@@ -1700,9 +2121,6 @@
     el.gallery.querySelectorAll('.tile[data-i]').forEach((t) => {
       const it = state.items[t.dataset.i];
       const on = state.selected.has(it.name);
-      // The heart puffs only when a picture is newly picked; redrawn tiles arrive already selected.
-      if (on && !t.classList.contains('selected')) t.classList.add('hearted');
-      else if (!on) t.classList.remove('hearted');
       t.classList.toggle('selected', on);
       t.querySelector('.tile-check').setAttribute('aria-pressed', String(on));
     });
@@ -2116,6 +2534,8 @@
     const img = el.lbImg;
     ++lbSeq;
     if (opening) {
+      clearTilt(true); // clear tilt synchronously so visibleRect() measures the flat tile
+      stopMoves(); // settle in-flight gallery transitions before measuring the launch tile rect
       // Reopened before the closing flip ended: its forwards fill would pin the image to the old tile.
       stopMoving();
       el.lb.classList.remove('flipping');
@@ -2316,9 +2736,10 @@
     applyZoom();
   }
 
-  function lbToggleSelect() {
+  function lbToggleSelect(e) {
     if (state.lbIndex < 0) return;
-    toggleSelect(state.items[state.lbIndex].name);
+    const name = state.items[state.lbIndex].name;
+    if (toggleSelect(name) && state.selected.has(name)) burstFrom(el.lbSelect, e instanceof MouseEvent ? e : null);
     state.lastIndex = state.lbIndex;
     renderSelection();
   }
@@ -2772,7 +3193,7 @@
     const it = state.items[i];
     if (e.target.closest('.tile-check') || (e.target.closest('.tile-open') && selecting())) {
       if (e.shiftKey && state.lastIndex !== null && state.lastIndex !== i && state.items[state.lastIndex]) selectRange(state.lastIndex, i);
-      else toggleSelect(it.name);
+      else if (toggleSelect(it.name) && state.selected.has(it.name)) burstFrom(e.target.closest('.tile-check, .tile-open') || tile, e);
       state.lastIndex = i;
       renderSelection();
     } else if (e.target.closest('.tile-open')) {
@@ -2796,7 +3217,10 @@
       if (!it || !tile.isConnected) return;
       swallowClick = true;
       setSelectMode(true);
-      if (!state.selected.has(it.name) && toggleSelect(it.name)) state.lastIndex = i;
+      if (!state.selected.has(it.name) && toggleSelect(it.name)) {
+        state.lastIndex = i;
+        burstFrom(tile.querySelector('.tile-check'));
+      }
       renderSelection();
       if (navigator.vibrate) navigator.vibrate(15);
     }, 500) };
@@ -2806,6 +3230,8 @@
     press = null;
   }
   el.gallery.addEventListener('pointermove', (e) => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) endPress(); });
+  el.gallery.addEventListener('pointermove', onGalleryPointer);
+  el.gallery.addEventListener('pointerleave', onGalleryPointer);
   el.gallery.addEventListener('pointerup', endPress);
   el.gallery.addEventListener('pointercancel', () => { endPress(); swallowClick = false; });
   // The click that ends a long press must not toggle the picture straight back, nor the press open a context menu.
@@ -2897,6 +3323,12 @@
     if (new URL(href, location.href).pathname === '/download/all') preflight(href + '&check=1').then((ok) => ok && download(href));
     else downloadFile(href, a.getAttribute('download') || '');
   });
+  // Capture runs before a button removes or moves itself (e.g. Retry or tour steps); skip modal dialogs in the top layer.
+  document.addEventListener('click', (e) => {
+    const btn = e.button === 0 && e.target instanceof Element && e.target.closest('.btn.primary');
+    if (!btn || btn.matches(':disabled') || btn.classList.contains('loading') || btn.getAttribute('aria-disabled') === 'true' || btn.getAttribute('aria-busy') === 'true' || btn.closest('dialog')) return;
+    burstFrom(btn, e);
+  }, true);
 
   // ---------- events: lightbox ----------
   $('#lb-close').addEventListener('click', () => closeLightbox());
@@ -3609,7 +4041,7 @@
             !el.history.contains(document.activeElement) && !foreground;
           if (idle) { await load({ silent: true }); recover(); return; } // load reschedules
         }
-        show(el.fresh);
+        showFresh();
       }
       recover(); // last, so that it asks for what the page shows now
     } catch (e) { /* offline: try again next tick */ }
@@ -3617,7 +4049,7 @@
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) return;
+    if (document.hidden) { clearFx(); return; }
     tickTimes();
     if (Date.now() - lastPoll > 15000) poll(); else schedulePoll();
   });
@@ -3629,14 +4061,47 @@
   });
   setInterval(() => { if (!document.hidden) tickTimes(); }, 1000);
 
-  $('#fresh-btn').addEventListener('click', async () => {
+  const freshBtn = $('#fresh-btn');
+  function showFresh() {
+    const fresh = el.fresh.hidden || el.fresh.classList.contains('leaving');
+    show(el.fresh);
+    if (fresh && !reduced()) replay(el.fresh, 'arriving');
+  }
+  el.fresh.addEventListener('animationend', (e) => {
+    if (e.animationName === 'nudge') el.fresh.classList.remove('arriving');
+  });
+  freshBtn.addEventListener('click', async (e) => {
+    if (el.fresh.hidden || el.fresh.classList.contains('leaving')) return;
+    const wantLand = !reduced() && !document.hidden;
+    if (!reduced()) {
+      el.fresh.classList.remove('arriving');
+      el.fresh.classList.add('launching');
+      burstFrom(freshBtn, e, 8, 32);
+    }
     hide(el.fresh);
-    if (await goNewest() === false) show(el.fresh);
+    // goNewest() calls leaveRoute() synchronously, so arm the landing token right after starting it.
+    const pending = goNewest();
+    const token = wantLand ? (landing = { armed: false, timer: 0, onImg: null }) : null;
+    const ok = await pending;
+    if (ok === false) {
+      if (landing === token) clearLanding();
+      showFresh();
+      return;
+    }
+    if (ok !== true || landing !== token) {
+      if (landing === token) clearLanding();
+      return;
+    }
+    if (el.now.hidden || reduced() || document.hidden) { clearLanding(); return; }
+    token.armed = true;
+    token.timer = setTimeout(clearLanding, 3000);
+    checkLanding();
   });
 
   // ---------- layout ----------
   let scrollQueued = false;
   let histShift = 0; // px of the history toolbar hidden under the header while stuck
+  let topP = '';
   function onScroll() {
     scrollQueued = false;
     const y = window.scrollY;
@@ -3644,14 +4109,67 @@
     const stuck = el.historyBar.getBoundingClientRect().top <= el.bar.offsetHeight - histShift + 1 && y > 4;
     el.historyBar.classList.toggle('stuck', stuck);
     el.bar.classList.toggle('scrolled', y > 4 && !stuck);
-    el.toTop.classList.toggle('show', y > 800);
+    const showTop = y > 800;
+    if (showTop) {
+      if (el.toTop.classList.contains('fly')) { topFlySeq++; el.toTop.classList.remove('fly'); }
+      el.toTop.classList.add('show');
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      const p = (max > 0 ? Math.min(1, Math.max(0, y / max)) : 1).toFixed(4);
+      if (p !== topP) { topP = p; el.toTop.style.setProperty('--p', p); }
+      if (topFly) {
+        // Cancel the upward exit if the viewer scrolls back down or pauses below 800px.
+        if (y > topFly.y + 4) clearTopFly();
+        else {
+          topFly.y = y;
+          clearTimeout(topFly.timer);
+          topFly.timer = setTimeout(clearTopFly, 350);
+        }
+      }
+    } else {
+      const wasShown = el.toTop.classList.contains('show');
+      el.toTop.classList.remove('show', 'hop');
+      if (wasShown && topFly && !reduced()) {
+        clearTopFly();
+        clearTopLaunch();
+        const seq = ++topFlySeq;
+        el.toTop.classList.add('fly');
+        afterAnimation(el.toTop, () => { if (seq === topFlySeq) el.toTop.classList.remove('fly'); }, 1000);
+      } else if (topFly) {
+        clearTopFly();
+      }
+    }
+    if (y <= 8) checkLanding();
   }
   window.addEventListener('scroll', () => {
+    if (tilt.tile || tilt.raf) clearTilt();
     if (scrollQueued) return;
     scrollQueued = true;
     requestAnimationFrame(onScroll);
   }, { passive: true });
-  el.toTop.addEventListener('click', scrollToTop);
+  el.toTop.addEventListener('animationend', (e) => {
+    if (e.target === el.toTop && e.animationName === 'top-squash') clearTopLaunch();
+    else if (e.animationName === 'nudge') el.toTop.classList.remove('hop');
+  });
+  // Trigger hover hop on pointerenter so finishing a click launch under a stationary cursor does not hop again.
+  el.toTop.addEventListener('pointerenter', (e) => {
+    if (e.pointerType !== 'touch' && !reduced() && el.toTop.classList.contains('show') && !el.toTop.classList.contains('launch')) {
+      replay(el.toTop, 'hop');
+    }
+  });
+  el.toTop.addEventListener('click', (e) => {
+    if (!el.toTop.classList.contains('show')) return;
+    if (!reduced()) {
+      el.toTop.classList.remove('hop');
+      if (!el.toTop.classList.contains('launch')) {
+        burstFrom(el.toTop, e, 6, 30);
+        el.toTop.classList.add('launch');
+        topLaunchTimer = setTimeout(clearTopLaunch, 1000);
+      }
+      clearTopFly();
+      topFly = { y: window.scrollY, timer: setTimeout(clearTopFly, 1000) };
+    }
+    scrollToTop();
+  });
 
   // Sticky day headers and the "new images" pill sit just below the header and the history toolbar, whose heights wrap.
   // When the toolbar's heading wraps onto its own row, that row slides under the header and only the controls stay.
@@ -3677,6 +4195,7 @@
     resizeTimer = setTimeout(() => {
       if (state.lbIndex >= 0) fitImage();
       if (zoom.on) { clampPan(); applyZoom(); }
+      onScroll();
     }, 150);
   });
   // Back and Forward between pages, or a link pasted into the address bar.
@@ -3689,10 +4208,17 @@
     const link = readHash();
     if (link.img) { if (state.lbIndex < 0) openLinked(link.img, { restore: true }); }
     else if (link.date) goDate(link.date, false);
-    else load({ scroll: true, to: { page: link.page, turn: true, hash: 'write' } });
+    else {
+      slideDir = state.items.length ? Math.sign(link.page - state.page) : 0;
+      load({ scroll: true, to: { page: link.page, turn: true, hash: 'write' } });
+    }
   });
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderTheme);
-  motion.addEventListener('change', stillMascots);
+  fineHover.addEventListener('change', () => { if (!fineHover.matches) clearTilt(); });
+  motion.addEventListener('change', () => {
+    stillMascots();
+    if (reduced()) { stopMoves(); clearReveal(); clearFx(); }
+  });
 
   i18n.apply();
   stillMascots();
