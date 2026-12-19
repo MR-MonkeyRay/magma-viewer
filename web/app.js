@@ -273,6 +273,7 @@
     loadSeq++;
     if (loadCtl) loadCtl.abort();
     stopMoves();
+    revealKey = '';
     slideDir = nextSlide;
     aim = null;
     tilesRun++;
@@ -358,6 +359,7 @@
   }
 
   function stopMoves() {
+    clearTilt();
     move.seq++;
     for (const a of move.anims) a.cancel();
     move.anims = [];
@@ -414,7 +416,7 @@
       if (!inView(r)) continue;
       const old = rects.get(tile.dataset.name);
       if (!old) {
-        if (r.bottom > 0 && r.top < innerHeight + 160) enters.push(tile);
+        if (r.bottom > 0 && r.top < innerHeight) enters.push(tile);
       } else if (viewChanged) {
         const pic = picBox(tile, state.view);
         if (pic.rect.width > 0) moves.push({ tile, open: pic.open, from: old.rect, to: pic.rect, src: old.src || imgSrc(pic.img) });
@@ -448,6 +450,8 @@
     for (const [k, tile] of enters.entries()) {
       anims.push(animFrom(tile, { opacity: 0, transform: 'translateY(12px) scale(0.97)' }, { duration: 280, delay: Math.min(k, 5) * 12, fill: 'backwards' }));
     }
+    for (const m of moves) seenTiles.add(m.tile.dataset.name);
+    for (const tile of enters) seenTiles.add(tile.dataset.name);
     trackMoves(anims, layer);
   }
 
@@ -494,6 +498,95 @@
     if (state.items.length) slideIn(el.gallery, 96, !exitSnap && nowFresh && !el.now.hidden ? 30 : 0);
     else if (!el.empty.hidden) slideIn(el.empty, 64);
     trackMoves(anims, layer);
+  }
+
+  const seenTiles = new Set();
+  let revealKey = '';
+  // Use IO's own geometry so render() adds no extra forced layout; tiles stay visible unless IO confirms it can reveal them.
+  const revealObs = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+    if (reduced()) { clearReveal(); return; }
+    const show = [];
+    for (const { target: tile, isIntersecting, boundingClientRect, rootBounds } of entries) {
+      const name = tile.dataset.name;
+      const below = boundingClientRect.top >= (rootBounds ? rootBounds.bottom : innerHeight);
+      if (tile.classList.contains('tile-wait')) {
+        if (!isIntersecting && below) continue;
+        tile.classList.replace('tile-wait', 'tile-done');
+        if (isIntersecting) show.push(tile);
+      } else if (!isIntersecting && below && !seenTiles.has(name) && !tile.classList.contains('landed')) {
+        tile.classList.add('tile-wait');
+        continue;
+      }
+      seenTiles.add(name);
+      revealObs.unobserve(tile);
+    }
+    for (const [k, tile] of show.entries()) {
+      animFrom(tile, { opacity: 0, transform: 'translateY(18px) scale(0.96)' }, { duration: 340, delay: Math.min(k, 6) * 28, fill: 'backwards' });
+    }
+  }) : null;
+
+  function clearReveal() {
+    revealObs?.disconnect();
+    el.gallery.querySelectorAll('.tile.tile-wait').forEach((t) => t.classList.replace('tile-wait', 'tile-done'));
+  }
+
+  function observeReveal() {
+    if (!revealObs || reduced() || state.lbIndex >= 0) return;
+    for (const tile of el.gallery.querySelectorAll('.tile[data-name]')) {
+      if (!seenTiles.has(tile.dataset.name)) revealObs.observe(tile);
+    }
+  }
+
+  const fineHover = window.matchMedia('(hover: hover) and (pointer: fine)');
+  const tilt = { tile: null, rect: null, raf: 0, x: 0, y: 0, next: null };
+  const canTilt = () => state.view === 'grid' && fineHover.matches && !reduced() && state.lbIndex < 0;
+  const inRect = (r, x, y) => r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+
+  function clearTilt(instant = false) {
+    cancelAnimationFrame(tilt.raf);
+    tilt.raf = 0;
+    tilt.next = null;
+    tilt.rect = null;
+    const tile = tilt.tile;
+    if (!tile) return;
+    tilt.tile = null;
+    tile.classList.remove('tilting');
+    for (const p of ['--rx', '--ry', '--gx', '--gy']) tile.style.removeProperty(p);
+    // Finish the return transition synchronously before FLIP or lightbox measures this card.
+    if (instant) tile.getAnimations().forEach((a) => { if (a instanceof CSSTransition) a.finish(); });
+  }
+
+  function applyTilt() {
+    tilt.raf = 0;
+    const tile = tilt.next;
+    if (!tile || !canTilt() || move.anims.length) { clearTilt(); return; }
+    let r = tilt.rect;
+    if (tile !== tilt.tile) {
+      // Cache the flat rect once before tilting so perspective shrink never causes edge jitter.
+      r = tile.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      if (tilt.tile) clearTilt();
+      tilt.tile = tile;
+      tilt.rect = r;
+    }
+    const nx = Math.max(-1, Math.min(1, ((tilt.x - r.left) / r.width) * 2 - 1));
+    const ny = Math.max(-1, Math.min(1, ((tilt.y - r.top) / r.height) * 2 - 1));
+    tile.classList.add('tilting');
+    tile.style.setProperty('--rx', `${(-ny * 6).toFixed(2)}deg`);
+    tile.style.setProperty('--ry', `${(nx * 6).toFixed(2)}deg`);
+    tile.style.setProperty('--gx', `${(nx * 22).toFixed(1)}%`);
+    tile.style.setProperty('--gy', `${(ny * 22).toFixed(1)}%`);
+  }
+
+  function onGalleryPointer(e) {
+    if (e.type !== 'pointermove' || e.pointerType !== 'mouse' || !canTilt()) { clearTilt(); return; }
+    let tile = e.target.closest('.tile[data-name]');
+    if (!tile && tilt.tile && inRect(tilt.rect, e.clientX, e.clientY)) tile = tilt.tile;
+    if (!tile) { clearTilt(); return; }
+    tilt.next = tile;
+    tilt.x = e.clientX;
+    tilt.y = e.clientY;
+    if (!tilt.raf) tilt.raf = requestAnimationFrame(applyTilt);
   }
 
   // Runs fn once node's own animation ends, with a timeout in case it never starts.
@@ -965,6 +1058,7 @@
   // ---------- rendering ----------
   function renderSkeleton() {
     stopMoves();
+    revealObs?.disconnect();
     el.gallery.className = `gallery view-${state.view} skeleton`;
     const n = Math.min(state.size, 12);
     el.gallery.innerHTML = `<div class="tiles">${'<figure class="tile"><div class="tile-open"></div></figure>'.repeat(n)}</div>`;
@@ -973,6 +1067,7 @@
 
   function renderError(e) {
     stopMoves();
+    revealObs?.disconnect();
     el.gallery.className = 'gallery';
     el.gallery.innerHTML = `<div class="load-error"><svg class="mascot" aria-hidden="true"><use href="#mascot-oops"/></svg>
       <p>${esc(t('load.failed', { msg: e.message }))}</p>
@@ -1672,6 +1767,10 @@
 
   // slide is the direction a new page or board arrives from; flip moves surviving cards across layout changes.
   function render({ animate = false, slide = 0, flip = false } = {}) {
+    clearTilt(true);
+    revealObs?.disconnect();
+    const key = `${state.board}|${state.page}`;
+    if (key !== revealKey) { revealKey = key; seenTiles.clear(); }
     const canMove = !reduced() && state.lbIndex < 0;
     const useSlide = canMove && !!slide;
     const exitSnap = useSlide ? captureSlideExit() : null;
@@ -1720,6 +1819,7 @@
 
     if (useSlide) playSlide(exitSnap, slide, nowFresh);
     else if (flipSnap) playFlip(flipSnap);
+    if (animate || useSlide || flip) observeReveal();
   }
 
   function markNew(before) {
@@ -1870,6 +1970,7 @@
   function renderSelection() {
     const n = state.selected.size;
     const bar = selecting();
+    if (bar && !el.gallery.classList.contains('selecting')) clearTilt();
     el.gallery.classList.toggle('selecting', bar);
     el.selectMode.setAttribute('aria-pressed', String(bar));
     if (bar) show(el.selbar); else hide(el.selbar);
@@ -2300,6 +2401,7 @@
     const img = el.lbImg;
     ++lbSeq;
     if (opening) {
+      clearTilt(true); // clear tilt synchronously so visibleRect() measures the flat tile
       stopMoves(); // settle in-flight gallery transitions before measuring the launch tile rect
       // Reopened before the closing flip ended: its forwards fill would pin the image to the old tile.
       stopMoving();
@@ -2991,6 +3093,8 @@
     press = null;
   }
   el.gallery.addEventListener('pointermove', (e) => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) endPress(); });
+  el.gallery.addEventListener('pointermove', onGalleryPointer);
+  el.gallery.addEventListener('pointerleave', onGalleryPointer);
   el.gallery.addEventListener('pointerup', endPress);
   el.gallery.addEventListener('pointercancel', () => { endPress(); swallowClick = false; });
   // The click that ends a long press must not toggle the picture straight back, nor the press open a context menu.
@@ -3832,6 +3936,7 @@
     el.toTop.classList.toggle('show', y > 800);
   }
   window.addEventListener('scroll', () => {
+    if (tilt.tile || tilt.raf) clearTilt();
     if (scrollQueued) return;
     scrollQueued = true;
     requestAnimationFrame(onScroll);
@@ -3880,9 +3985,10 @@
     }
   });
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderTheme);
+  fineHover.addEventListener('change', () => { if (!fineHover.matches) clearTilt(); });
   motion.addEventListener('change', () => {
     stillMascots();
-    if (reduced()) stopMoves();
+    if (reduced()) { stopMoves(); clearReveal(); }
   });
 
   i18n.apply();

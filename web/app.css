@@ -651,12 +651,28 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
   content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; pointer-events: none;
   box-shadow: inset 0 0 0 2px var(--outline); transition: box-shadow .2s;
 }
-.animate .tile { animation: tile-in .5s var(--ease) backwards; animation-delay: calc(min(var(--d, 0), 18) * 24ms); }
+.animate .tile:not(.tile-wait):not(.tile-done) { animation: tile-in .5s var(--ease) backwards; animation-delay: calc(min(var(--d, 0), 18) * 24ms); }
 @keyframes tile-in { from { opacity: 0; transform: translate(var(--sx, 0px), 12px) scale(0.98); } }
+.tile.tile-wait { opacity: 0; }
 .tile.landed { animation: landed .5s var(--spring) .35s 2; }
 @media (hover: hover) {
   .view-grid .tile:hover { transform: translate(-2px, -2px) rotate(-.6deg); box-shadow: var(--pop-lg); }
   .view-grid .tile:hover::after { box-shadow: inset 0 0 0 3px var(--pigment); }
+}
+@media (hover: hover) and (pointer: fine) {
+  /* Replace the flat hover rotate with pointer-driven 3D tilt and a diagonal sheen below controls. */
+  .view-grid .tile:hover { transform: none; }
+  .view-grid .tile.tilting {
+    transform: perspective(700px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-2px);
+    transition: transform .08s linear, box-shadow .3s var(--ease-out), background-color .2s;
+  }
+  .view-grid .tile::before {
+    content: ""; position: absolute; inset: -40%; z-index: 1; pointer-events: none;
+    background: linear-gradient(115deg, transparent 36%, rgba(255, 255, 255, 0.26) 48%, color-mix(in srgb, var(--pigment) 12%, rgba(255, 255, 255, 0.22)) 54%, transparent 64%);
+    opacity: 0; transform: translate3d(var(--gx, -30%), var(--gy, -30%), 0);
+    transition: opacity .25s var(--ease-out);
+  }
+  .view-grid .tile.tilting::before { opacity: 1; }
 }
 .tile.is-new { animation: new-glow 2.4s var(--ease) 2; }
 @keyframes new-glow {
@@ -1458,6 +1474,10 @@ a.linkish { text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
   .gallery.stale-left, .gallery.stale-right { transform: none; }
+  .tile.tile-wait { opacity: 1; }
+}
+@media print {
+  .tile.tile-wait { opacity: 1 !important; }
 }
 
 /* Until the page is relabelled in the viewer's language (see i18n.js). */
