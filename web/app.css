@@ -1123,7 +1123,13 @@ a.linkish { text-decoration: none; }
   transition: background-color .15s, color .15s, transform .25s var(--spring);
 }
 .modal-x:hover { color: var(--ink); background: var(--pigment-soft); transform: rotate(90deg); }
-#notice-dialog { width: min(560px, calc(100vw - 32px)); }
+/* Pin the injected live regions inside the corner so their static position does not add 1px of overflow. */
+.modal > .sr-only { top: 0; left: 0; }
+#notice-dialog { width: min(560px, calc(100vw - 32px)); overflow: hidden; }
+/* Only the list scrolls, so the heading and action button stay visible on short viewports. */
+#notice-dialog[open] { display: flex; flex-direction: column; }
+#notice-dialog > .admin { min-height: 0; }
+#notice-dialog h2, #notice-dialog .modal-actions { flex: none; }
 #keys-dialog { width: min(440px, calc(100vw - 32px)); }
 
 .switch-row {
@@ -1175,7 +1181,8 @@ a.linkish { text-decoration: none; }
 .cookie-hint { margin: 0; color: var(--graphite); font-size: var(--fs-xs); }
 
 /* ---------- notices ---------- */
-.notice-scroll { max-height: min(62vh, 560px); overflow-y: auto; margin: 0 -24px; padding: 0 24px; overscroll-behavior: contain; }
+/* Inset from the dialog edge so the scrollbar stays clear of the border and rounded corners. */
+.notice-scroll { min-height: 0; max-height: min(62vh, 560px); overflow-y: auto; margin: 0 -16px; padding: 0 16px; overscroll-behavior: contain; }
 .notice { position: relative; padding: 14px 0; border-top: 1px dashed var(--line); }
 .notice.lead { padding-top: 2px; border-top: 0; }
 .notice h3 { margin: 4px 0 6px; font: 600 var(--fs-md) var(--display); overflow-wrap: anywhere; }
