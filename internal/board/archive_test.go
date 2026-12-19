@@ -119,6 +119,29 @@ func TestBuildArchiveSourceFailureCleansPart(t *testing.T) {
 	}
 }
 
+func TestBuildArchiveChangedSize(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.New(filepath.Join(root, "board"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(st.Dir(), "one.png")
+	writeMigrationFile(t, path, "image")
+	archives := filepath.Join(root, "archives")
+	_, err = buildArchive(context.Background(), archives, Board{ID: LegacyID}, st, time.Now(), func(done, _ int) {
+		if done == 0 {
+			writeMigrationFile(t, path, "im")
+		}
+	})
+	if err == nil {
+		t.Fatal("buildArchive accepted a source shortened after the scan")
+	}
+	assertMigrationFile(t, path, "im")
+	if entries, err := os.ReadDir(archives); err != nil || len(entries) != 0 {
+		t.Fatalf("archive leftovers = %v, %v", entries, err)
+	}
+}
+
 func TestBuildArchiveCancellationCleansPart(t *testing.T) {
 	root := t.TempDir()
 	boardDir := filepath.Join(root, "board")

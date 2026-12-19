@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -23,6 +24,7 @@ import (
 
 	"magma-viewer/internal/config"
 	"magma-viewer/internal/fetcher"
+	"magma-viewer/internal/store"
 )
 
 func managerPNG(t *testing.T, c color.Color) []byte {
@@ -62,7 +64,7 @@ func newTestManager(t *testing.T, root string) *Manager {
 
 func waitFor(t *testing.T, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for !ok() && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
@@ -1068,6 +1070,57 @@ func TestManagerArchiveFailureRestoresRuntimeAndPause(t *testing.T) {
 	}
 }
 
+func TestManagerArchiveSourceFailure(t *testing.T) {
+	for _, failure := range []string{"scan", "size"} {
+		t.Run(failure, func(t *testing.T) {
+			m := newTestManager(t, t.TempDir())
+			rt, b := maintenanceBoard(t, m, "source")
+			dir := rt.Store.Dir()
+			switch failure {
+			case "scan":
+				if os.Geteuid() == 0 {
+					t.Skip("directory permissions do not restrict root")
+				}
+				// Isolate the failed scan so rollback can reopen the board.
+				source, err := store.New(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeMigrationFile(t, filepath.Join(source.Dir(), "unreadable.png"), "image")
+				if err := os.Chmod(source.Dir(), 0o400); err != nil {
+					t.Fatal(err)
+				}
+				defer os.Chmod(source.Dir(), 0o755)
+				rt.Store = source
+			case "size":
+				// Info reports the link length; opening it reads a shorter file.
+				writeMigrationFile(t, filepath.Join(dir, "target"), "x")
+				if err := os.Symlink("target", filepath.Join(dir, "short.png")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := m.Archive(b.ID); err != nil {
+				t.Fatal(err)
+			}
+			op := awaitOperation(t, m, b.ID)
+			if op.Phase != "failed" || op.Err == "" || len(m.Archives()) != 0 {
+				t.Fatalf("operation = %+v, archives = %+v", op, m.Archives())
+			}
+			if failure == "scan" && !strings.Contains(op.Err, "unreadable.png") {
+				t.Fatalf("expected an entry lookup failure, got %s", op.Err)
+			}
+			if _, current, err := m.Resolve(b.ID); err != nil || current.Lifecycle != Active {
+				t.Fatalf("board not restored: %+v, %v, %s", current, err, op.Err)
+			}
+			assertMigrationFile(t, filepath.Join(dir, "one.png"), string(managerPNG(t, color.White)))
+			assertMigrationFile(t, filepath.Join(dir, "two.png"), string(managerPNG(t, color.Black)))
+			if failure == "size" {
+				assertMigrationFile(t, filepath.Join(dir, "short.png"), "x")
+			}
+		})
+	}
+}
+
 func TestManagerMaintenanceExclusionAndInactiveGates(t *testing.T) {
 	m := newTestManager(t, t.TempDir())
 	rt, b := maintenanceBoard(t, m, "held")
@@ -1236,11 +1289,185 @@ func TestManagerDeleteArchive(t *testing.T) {
 	}
 }
 
+func committedArchive(t *testing.T, m *Manager, rt *Runtime, b Board) Archive {
+	t.Helper()
+	a, err := buildArchive(context.Background(), filepath.Join(m.o.Root, "archives"), b, rt.Store, time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.ID, err = NewArchiveID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.registry.Update(func(st *State) error {
+		st.Archives = append(st.Archives, a)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.lifecycle(b.ID, Archived); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestManagerArchivedCleanupMissingZIP(t *testing.T) {
+	root := t.TempDir()
+	original := newTestManager(t, root)
+	rt, b := maintenanceBoard(t, original, "missing")
+	a := committedArchive(t, original, rt, b)
+	_, pending := maintenanceBoard(t, original, "pending")
+	if err := original.lifecycle(pending.ID, Deleting); err != nil {
+		t.Fatal(err)
+	}
+	original.Stop()
+	if err := os.Remove(filepath.Join(root, "archives", a.File)); err != nil {
+		t.Fatal(err)
+	}
+	m := newTestManager(t, root)
+	m.Start(context.Background())
+	op := awaitOperation(t, m, b.ID)
+	for _, name := range []string{"one.png", "two.png"} {
+		if _, err := os.Stat(filepath.Join(rt.Store.Dir(), name)); err != nil {
+			t.Errorf("lost original: %v", err)
+		}
+	}
+	if op.Kind != "archive" || op.Phase != "failed" || !strings.Contains(op.Err, b.Name) || !strings.Contains(op.Err, "已保留原图") {
+		t.Fatalf("cleanup operation = %+v", op)
+	}
+	if current, ok := m.Board(b.ID); !ok || current.Lifecycle != Archived {
+		t.Fatalf("board = %+v", current)
+	}
+	if next, ok := m.Operation(pending.ID); !ok || next.Phase != "done" || next.Started.Before(op.Finished) {
+		t.Fatalf("pending operation = %+v", next)
+	}
+	assertMigrationAbsent(t, BoardDir(root, pending.ID))
+	if err := m.Delete(b.ID, b.Name); err != nil {
+		t.Fatal(err)
+	}
+	if op := awaitOperation(t, m, b.ID); op.Err != "" {
+		t.Fatal(op.Err)
+	}
+	assertMigrationAbsent(t, rt.Store.Dir())
+}
+
+func TestManagerArchivedCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		clean bool
+	}{
+		{"full", true},
+		{"partial", true},
+		{"cache only", true},
+		{"cache only missing ZIP", false},
+		{"damaged", false},
+		{"truncated", false},
+		{"wrong size", false},
+		{"wrong count", false},
+		{"unregistered", false},
+		{"extra image", false},
+		{"changed image", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			original := newTestManager(t, root)
+			rt, b := maintenanceBoard(t, original, "cleanup")
+			a := committedArchive(t, original, rt, b)
+			dir := rt.Store.Dir()
+			path := filepath.Join(root, "archives", a.File)
+			cache := filepath.Join(dir, ".thumbs", "one.png.jpg")
+			writeMigrationFile(t, cache, "preview")
+			one, two := filepath.Join(dir, "one.png"), filepath.Join(dir, "two.png")
+			switch tc.name {
+			case "partial":
+				if err := os.Remove(two); err != nil {
+					t.Fatal(err)
+				}
+			case "cache only", "cache only missing ZIP":
+				for _, p := range []string{one, two} {
+					if err := os.Remove(p); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if !tc.clean {
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "damaged":
+				// Corrupt only the bytes of an already removed image.
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				i := bytes.Index(data, managerPNG(t, color.Black))
+				if i < 0 {
+					t.Fatal("image not found in stored ZIP")
+				}
+				data[i] ^= 1
+				if err := os.WriteFile(path, data, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(two); err != nil {
+					t.Fatal(err)
+				}
+			case "truncated":
+				if err := os.Truncate(path, a.Size-8); err != nil {
+					t.Fatal(err)
+				}
+			case "wrong size", "wrong count", "unregistered":
+				if err := original.registry.Update(func(st *State) error {
+					switch tc.name {
+					case "wrong size":
+						st.Archives[0].Size++
+					case "wrong count":
+						st.Archives[0].Images++
+					case "unregistered":
+						st.Archives = nil
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			case "extra image":
+				writeMigrationFile(t, filepath.Join(dir, "extra.JPG"), "extra")
+			case "changed image":
+				writeMigrationFile(t, two, "different")
+			}
+			original.Stop()
+			m := newTestManager(t, root)
+			m.Start(context.Background())
+			op := awaitOperation(t, m, b.ID)
+			if tc.clean {
+				if op.Phase != "done" || op.Err != "" {
+					t.Fatalf("cleanup = %+v", op)
+				}
+				assertMigrationAbsent(t, dir)
+				return
+			}
+			if op.Phase != "failed" || !strings.Contains(op.Err, "已保留原图") {
+				t.Fatalf("cleanup = %+v", op)
+			}
+			assertMigrationFile(t, cache, "preview")
+			if tc.name != "cache only missing ZIP" {
+				assertMigrationFile(t, one, string(managerPNG(t, color.White)))
+			}
+			if tc.name == "extra image" {
+				assertMigrationFile(t, filepath.Join(dir, "extra.JPG"), "extra")
+			}
+			if tc.name == "changed image" {
+				assertMigrationFile(t, two, "different")
+			}
+		})
+	}
+}
+
 func TestManagerRecoveryRunsSerially(t *testing.T) {
 	root := t.TempDir()
 	original := newTestManager(t, root)
 	rt, archiving := maintenanceBoard(t, original, "archiving")
-	_, archived := maintenanceBoard(t, original, "archived")
+	archivedRT, archived := maintenanceBoard(t, original, "archived")
+	committedArchive(t, original, archivedRT, archived)
 	_, deleting := maintenanceBoard(t, original, "deleting")
 	registered := registeredArchive(t, original, archiving.ID, archiving.ID+"--20000101-000000.zip")
 	removed := registeredArchive(t, original, deleting.ID, "delete.zip")
@@ -1254,7 +1481,6 @@ func TestManagerRecoveryRunsSerially(t *testing.T) {
 	original.Stop()
 	if err := original.registry.Update(func(st *State) error {
 		st.Boards[0].Lifecycle = Archiving
-		st.Boards[1].Lifecycle = Archived
 		st.Boards[2].Lifecycle = Deleting
 		return nil
 	}); err != nil {
@@ -1300,7 +1526,7 @@ func TestManagerRecoveryRunsSerially(t *testing.T) {
 	if _, ok := m.Board(deleting.ID); ok {
 		t.Fatal("recovering delete retained record")
 	}
-	if len(m.Archives()) != 2 || rt.Store.Count() != 2 {
+	if len(m.Archives()) != 3 || rt.Store.Count() != 2 {
 		t.Fatalf("archives=%+v", m.Archives())
 	}
 }

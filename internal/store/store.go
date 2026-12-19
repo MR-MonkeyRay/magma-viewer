@@ -3,6 +3,7 @@
 package store
 
 import (
+	"context"
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
@@ -179,6 +180,11 @@ func (s *Store) FileName(t time.Time, sum, ext string) string {
 // IsAllowedExt reports whether ext (with dot) is a supported image extension.
 func IsAllowedExt(ext string) bool { return allowedExt[strings.ToLower(ext)] }
 
+// IsImageName matches the visible image files indexed by the gallery.
+func IsImageName(name string) bool {
+	return !strings.HasPrefix(name, ".") && IsAllowedExt(filepath.Ext(name))
+}
+
 // imageSize reads only the image header, so it is cheap even for large files.
 func imageSize(path string) (int, int) {
 	f, err := os.Open(path)
@@ -227,6 +233,15 @@ func (s *Store) reindex(items []Item) {
 
 // Rescan rebuilds the index from the directory contents.
 func (s *Store) Rescan() error {
+	return s.rescan(context.Background(), false)
+}
+
+// RescanForArchive must not silently omit an original that will be deleted.
+func (s *Store) RescanForArchive(ctx context.Context) error {
+	return s.rescan(ctx, true)
+}
+
+func (s *Store) rescan(ctx context.Context, strict bool) error {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 	dirInfo, err := os.Stat(s.dir)
@@ -247,12 +262,18 @@ func (s *Store) Rescan() error {
 
 	items := make([]Item, 0, len(entries))
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		name := e.Name()
-		if e.IsDir() || strings.HasPrefix(name, ".") || !IsAllowedExt(filepath.Ext(name)) {
+		if e.IsDir() || !IsImageName(name) {
 			continue
 		}
 		info, err := e.Info()
 		if err != nil {
+			if strict && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("无法读取原图 %s 的文件信息：%w", name, err)
+			}
 			continue
 		}
 		it := parseItem(name, info, s.loc)

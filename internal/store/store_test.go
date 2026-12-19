@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -79,6 +80,32 @@ func TestIndexOrderAndPaging(t *testing.T) {
 	latest, _ := s.Latest()
 	if latest.MD5 != sum {
 		t.Fatalf("md5 from name = %q", latest.MD5)
+	}
+}
+
+func TestRescanForArchiveRejectsUnreadableEntry(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("directory permissions do not restrict root")
+	}
+	dir := t.TempDir()
+	touch(t, dir, "one.png", time.Now())
+	s, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ReadDir still works, but entry.Info needs search permission.
+	if err := os.Chmod(dir, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o755)
+	if err := s.RescanForArchive(context.Background()); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("archive scan = %v", err)
+	}
+	if s.Count() != 1 {
+		t.Fatal("failed archive scan replaced the index")
+	}
+	if err := s.Rescan(); err != nil || s.Count() != 0 {
+		t.Fatalf("gallery scan = %v, count = %d", err, s.Count())
 	}
 }
 

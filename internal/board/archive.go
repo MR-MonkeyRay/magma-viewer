@@ -32,8 +32,8 @@ func buildArchive(ctx context.Context, archivesDir string, b Board, st *store.St
 	if err := ctx.Err(); err != nil {
 		return Archive{}, err
 	}
-	if err := st.Rescan(); err != nil {
-		return Archive{}, fmt.Errorf("rescan board: %w", err)
+	if err := st.RescanForArchive(ctx); err != nil {
+		return Archive{}, fmt.Errorf("扫描画板失败：%w", err)
 	}
 	items := st.All()
 	if progress != nil {
@@ -103,7 +103,10 @@ func buildArchive(ctx context.Context, archivesDir string, b Board, st *store.St
 		if closeErr != nil {
 			return Archive{}, fmt.Errorf("close source image %s: %w", item.Name, closeErr)
 		}
-		expected[item.Name] = n
+		if n != item.Size {
+			return Archive{}, fmt.Errorf("原图 %s 大小已变化：应为 %d 字节，实际读取 %d 字节", item.Name, item.Size, n)
+		}
+		expected[item.Name] = item.Size
 		if progress != nil {
 			progress(i+1, len(items))
 		}
@@ -131,7 +134,7 @@ func buildArchive(ctx context.Context, archivesDir string, b Board, st *store.St
 		return Archive{}, fmt.Errorf("close archive: %w", err)
 	}
 	fileOpen = false
-	if err := verifyArchiveContext(ctx, partPath, expected); err != nil {
+	if err := verifyArchiveContext(ctx, partPath, expected, len(items)); err != nil {
 		return Archive{}, fmt.Errorf("verify archive: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -157,26 +160,86 @@ func buildArchive(ctx context.Context, archivesDir string, b Board, st *store.St
 	}, nil
 }
 
-// verifyArchive fully reads every entry so archive/zip validates its CRC.
-func verifyArchive(path string, expected map[string]int64) error {
-	return verifyArchiveContext(context.Background(), path, expected)
+func verifyArchivedBoard(ctx context.Context, root, id string, archives []Archive) error {
+	// Don't open a store here: that would recreate state during recovery.
+	entries, err := os.ReadDir(BoardDir(root, id))
+	if err != nil {
+		return err
+	}
+	expected := make(map[string]int64)
+	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if e.IsDir() || !store.IsImageName(e.Name()) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			return err
+		}
+		expected[e.Name()] = info.Size()
+	}
+
+	// Even a cache-only directory can hold the last previews of a lost ZIP.
+	var failures error
+	for _, a := range archives {
+		if a.BoardID != id {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		path := filepath.Join(root, "archives", a.File)
+		info, err := os.Lstat(path)
+		if err == nil {
+			if !info.Mode().IsRegular() || info.Size() != a.Size {
+				err = fmt.Errorf("归档文件类型或大小不符")
+			} else {
+				err = verifyArchiveContext(ctx, path, expected, a.Images)
+			}
+		}
+		if err == nil {
+			return nil
+		}
+		failures = errors.Join(failures, fmt.Errorf("%s: %w", a.File, err))
+	}
+	if failures == nil {
+		return errors.New("没有已登记的归档文件")
+	}
+	return failures
 }
 
-func verifyArchiveContext(ctx context.Context, path string, expected map[string]int64) (retErr error) {
+// verifyArchive fully reads every entry so archive/zip validates its CRC.
+func verifyArchive(path string, expected map[string]int64) error {
+	return verifyArchiveContext(context.Background(), path, expected, len(expected))
+}
+
+// A partially removed board needs only a subset of the registered images.
+func verifyArchiveContext(ctx context.Context, path string, expected map[string]int64, images int) (retErr error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	zr, err := zip.OpenReader(path)
 	if err != nil {
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, zr.Close()) }()
 
+	if len(zr.File) != images+1 {
+		return fmt.Errorf("archive has %d entries, want %d", len(zr.File), images+1)
+	}
 	seen := make(map[string]bool, len(zr.File))
 	for _, zf := range zr.File {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if seen[zf.Name] {
 			return fmt.Errorf("duplicate archive entry %q", zf.Name)
 		}
 		seen[zf.Name] = true
 		want, image := expected[zf.Name]
-		if !image && zf.Name != manifestName {
+		if zf.Name != manifestName && (!store.IsImageName(zf.Name) || filepath.Base(zf.Name) != zf.Name) {
 			return fmt.Errorf("unexpected archive entry %q", zf.Name)
 		}
 		if image && zf.UncompressedSize64 != uint64(want) {
@@ -205,9 +268,6 @@ func verifyArchiveContext(ctx context.Context, path string, expected map[string]
 		if !seen[name] {
 			return fmt.Errorf("archive entry %q is missing", name)
 		}
-	}
-	if len(seen) != len(expected)+1 {
-		return fmt.Errorf("archive has %d entries, want %d", len(seen), len(expected)+1)
 	}
 	return nil
 }

@@ -655,8 +655,14 @@ func (m *Manager) runMaintenance(b Board) {
 	case Archiving:
 		err = m.archive(b, rt)
 	case Archived:
+		dir := BoardDir(m.o.Root, b.ID)
+		m.progress(b.ID, "verifying", 0, 0)
+		if err = verifyArchivedBoard(m.ctx, m.o.Root, b.ID, m.Archives()); err != nil {
+			err = fmt.Errorf("画板「%s」(%s) 归档校验失败，已保留原图：%w", b.Name, b.ID, err)
+			break
+		}
 		m.progress(b.ID, "removing", 0, 0)
-		err = removeBoardDir(m.ctx, BoardDir(m.o.Root, b.ID))
+		err = removeBoardDir(m.ctx, dir)
 	case Deleting:
 		err = m.deleteBoard(b.ID)
 	}
