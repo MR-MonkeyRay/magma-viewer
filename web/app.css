@@ -669,7 +669,7 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
   .view-grid .tile::before {
     content: ""; position: absolute; inset: -40%; z-index: 1; pointer-events: none;
     background: linear-gradient(115deg, transparent 36%, rgba(255, 255, 255, 0.26) 48%, color-mix(in srgb, var(--pigment) 12%, rgba(255, 255, 255, 0.22)) 54%, transparent 64%);
-    opacity: 0; transform: translate3d(var(--gx, -30%), var(--gy, -30%), 0);
+    opacity: 0; transform: translate(var(--gx, -30%), var(--gy, -30%));
     transition: opacity .25s var(--ease-out);
   }
   .view-grid .tile.tilting::before { opacity: 1; }
