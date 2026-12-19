@@ -294,7 +294,7 @@ https://viewer.example.com/preview/20261218-150102_fedcba9876543210fedcba9876543
 
 <section id="download">
 <h2 data-i18n="docs.download.title">批量下载</h2>
-<p data-i18n="docs.download.intro">从旧到新下载一天的预览图，统一成相同尺寸的 JPEG，按顺序编号存入 frames 文件夹。需要 Python 3、requests 和 Pillow。</p>
+<p data-i18n="docs.download.intro">从旧到新下载一天的预览图，统一成相同尺寸的 JPEG，按顺序编号存入 frames 文件夹；写入前会先删除 frames 中已有的 5 位数字 .jpg 文件。需要 Python 3、requests 和 Pillow。</p>
 <figure class="code">
 <figcaption><span>frames.py</span></figcaption>
 <pre><code>import io
@@ -324,6 +324,8 @@ while page["next"]:
 
 folder = pathlib.Path("frames")
 folder.mkdir(exist_ok=True)
+for old in folder.glob("[0-9][0-9][0-9][0-9][0-9].jpg"):
+    old.unlink()
 for n, image in enumerate(images[::STEP]):
     picture = Image.open(io.BytesIO(get(image["preview_url"]).content))
     frame = ImageOps.pad(picture.convert("RGB"), SIZE, color="white")
