@@ -115,6 +115,12 @@ func (a *auth) trustedPeer(r *http.Request) (string, bool) {
 	return host, err == nil && a.trusted(peer.Unmap())
 }
 
+// isHTTPS reports whether the client used HTTPS, directly or as told by a trusted reverse proxy.
+func (a *auth) isHTTPS(r *http.Request) bool {
+	_, trusted := a.trustedPeer(r)
+	return r.TLS != nil || trusted && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+}
+
 func (a *auth) trusted(peer netip.Addr) bool {
 	if a.proxies == nil {
 		return peer.IsLoopback() || peer.IsPrivate()
@@ -160,14 +166,13 @@ func (a *auth) clearFailures(ip string) {
 
 func (a *auth) setSession(w http.ResponseWriter, r *http.Request) {
 	tok, exp := a.newToken()
-	_, trusted := a.trustedPeer(r)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    tok,
 		Path:     "/",
 		Expires:  exp,
 		HttpOnly: true,
-		Secure:   r.TLS != nil || trusted && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https"),
+		Secure:   a.isHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 }
