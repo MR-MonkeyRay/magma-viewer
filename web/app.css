@@ -236,6 +236,9 @@ svg.mascot { overflow: visible; }
 .cal-wrap { position: relative; display: inline-flex; }
 .cal {
   position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; width: 272px; padding: 10px 12px 12px;
+  /* Keep the last rows reachable when the toolbar is stuck on short viewports. */
+  max-height: calc(100dvh - var(--bar-h) - var(--hist-h) + var(--hist-shift) - max(16px, env(safe-area-inset-bottom)));
+  overflow-y: auto; overscroll-behavior: contain;
   border-radius: 18px; background: var(--raised); color: var(--ink); border: 2px solid var(--outline); box-shadow: var(--pop);
   transform-origin: top right; animation: menu-in .18s var(--ease);
 }
@@ -260,7 +263,10 @@ svg.mascot { overflow: visible; }
 .cal-legend { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: 8px 0 0; color: var(--faint); font-size: var(--fs-xs); }
 .cal-legend i { width: 12px; height: 12px; border-radius: 3px; }
 @media (max-width: 640px) {
-  .cal { position: fixed; top: auto; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); width: auto; max-width: 360px; margin: 0 auto; }
+  .cal {
+    position: fixed; top: auto; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom));
+    width: auto; max-width: 360px; max-height: calc(100dvh - var(--bar-h) - max(12px, env(safe-area-inset-bottom)) - 12px); margin: 0 auto;
+  }
 }
 .sep { width: 2px; height: 20px; margin: 0 6px; border-radius: 1px; background: var(--line); }
 
@@ -566,12 +572,18 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
   position: sticky; top: calc(var(--bar-h) - var(--hist-shift)); z-index: 6;
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 24px;
   margin-bottom: 8px; padding: 8px 0;
+}
+/* Rise above floating controls (10) only while the calendar is open, staying below the header (20). */
+.history-bar:has(.cal:not([hidden])) { z-index: 15; }
+/* Drawn on a pseudo-element so backdrop-filter does not trap the fixed calendar sheet, and wider to cover tile shadows. */
+.history-bar::before {
+  content: ""; position: absolute; inset: 0 -6px; z-index: -1; pointer-events: none;
   background: color-mix(in srgb, var(--board) 88%, transparent);
   backdrop-filter: saturate(1.8) blur(12px); -webkit-backdrop-filter: saturate(1.8) blur(12px);
   border-bottom: 1px solid transparent;
   transition: border-color .25s;
 }
-.history-bar.stuck { border-bottom-color: var(--ring); }
+.history-bar.stuck::before { border-bottom-color: var(--ring); }
 .history-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 16px; min-width: 0; }
 .history-title { display: inline-flex; align-items: center; gap: 6px; margin: 0; font: 600 var(--fs-xl)/36px var(--display); white-space: nowrap; }
 .history-title::after { content: ""; width: 20px; height: 20px; background: var(--star) center / contain no-repeat; transform: rotate(12deg); transition: transform .5s var(--spring); }
@@ -608,10 +620,11 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
 .tile-open.flip-hide { opacity: 0; }
 .gallery-exit { position: absolute; left: 0; right: 0; pointer-events: none; will-change: transform, opacity; }
 .gallery-exit > * { position: absolute; margin: 0; }
+/* Negative side margins and matching padding cover tile shadows without shifting text or adding blurred layers. */
 .group-title {
   position: sticky; top: calc(var(--bar-h) + var(--hist-h) - var(--hist-shift)); z-index: 5;
   display: flex; align-items: center; gap: 8px;
-  margin: 24px 0 6px; padding: 10px 0 8px;
+  margin: 24px -6px 6px; padding: 10px 6px 8px;
   font-size: var(--fs-md); font-weight: 600;
   background: color-mix(in srgb, var(--board) 78%, transparent);
   backdrop-filter: saturate(1.8) blur(12px); -webkit-backdrop-filter: saturate(1.8) blur(12px);
@@ -838,8 +851,9 @@ a.linkish { text-decoration: none; }
 .btn.loading svg { animation: spin .9s linear infinite; }
 
 /* ---------- floating bars ---------- */
+/* z-index 10 keeps floating controls above the history toolbar (6) and day headers (5), but below the open calendar (15) and header panels (20). */
 .selbar {
-  position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 30;
+  position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10;
   display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 18px;
   background: var(--raised); color: var(--ink); border: 2px solid var(--outline); border-radius: 999px;
   box-shadow: var(--pop-lg); max-width: calc(100vw - 32px);
@@ -853,13 +867,13 @@ a.linkish { text-decoration: none; }
 @keyframes bump { 50% { transform: scale(1.15); } }
 .selbar .btn { height: 36px; padding: 0 14px; box-shadow: var(--pop-sm); }
 .sel-icon {
-  display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%;
   background: none; color: inherit; cursor: pointer; transition: background-color .15s, transform .15s;
 }
 .sel-icon:hover { background: var(--pigment-soft); }
 .sel-icon:active { transform: scale(0.92); }
 
-.fresh { position: fixed; top: calc(var(--bar-h) + var(--hist-h) - var(--hist-shift) + 12px); left: 50%; transform: translateX(-50%); z-index: 25; animation: drop-in .45s var(--spring); }
+.fresh { position: fixed; top: calc(var(--bar-h) + var(--hist-h) - var(--hist-shift) + 12px); left: 50%; transform: translateX(-50%); z-index: 10; animation: drop-in .45s var(--spring); }
 .fresh.leaving { animation: drop-out .2s var(--ease) forwards; }
 @keyframes drop-in { from { opacity: 0; transform: translate(-50%, -16px); } }
 @keyframes drop-out { to { opacity: 0; transform: translate(-50%, -16px); } }
@@ -873,9 +887,11 @@ a.linkish { text-decoration: none; }
 .fresh button svg { animation: nudge 1.4s var(--ease) infinite; }
 @keyframes nudge { 50% { transform: translateY(-3px); } }
 
+/* Sticky before the footer: floats while scrolling, then rests in main's bottom padding above the footer icons. */
 .to-top {
-  position: fixed; right: max(20px, env(safe-area-inset-right)); bottom: max(24px, env(safe-area-inset-bottom)); z-index: 28;
-  display: grid; place-items: center; width: 42px; height: 42px; padding: 0;
+  position: sticky; bottom: max(24px, env(safe-area-inset-bottom)); z-index: 10;
+  align-self: flex-end; flex: none;
+  display: grid; place-items: center; width: 42px; height: 42px; margin: -42px max(20px, env(safe-area-inset-right)) 0 0; padding: 0;
   border: 2px solid var(--outline); border-radius: 50%; background: var(--raised); color: var(--ink);
   box-shadow: var(--pop); cursor: pointer;
   opacity: 0; visibility: hidden; transform: translateY(12px) scale(0.9);
@@ -1376,6 +1392,11 @@ a.linkish { text-decoration: none; }
   .lb-nav.prev:hover:not(:disabled), .lb-nav.next:hover:not(:disabled) { transform: translateY(-50%); }
   .lb-stage.zoomed ~ .lb-nav { opacity: 0; pointer-events: none; }
   .selbar { bottom: max(12px, env(safe-area-inset-bottom)); }
+  /* Clear the 48px sticky day header on phones where the pill sits over the count and time range. */
+  .fresh { top: calc(var(--bar-h) + var(--hist-h) - var(--hist-shift) + 56px); }
+  /* Clear the back-to-top button both while floating and at rest above the footer (with or without .selbar). */
+  .toast { bottom: max(124px, calc(108px + env(safe-area-inset-bottom))); }
+  .has-selbar .toast { bottom: 196px; }
   .pager .jump { display: none; }
 }
 @media (max-width: 430px) {
@@ -1408,9 +1429,25 @@ a.linkish { text-decoration: none; }
   .seg { --seg-w: 26px; }
   .icon-btn { width: 30px; }
 }
+/* Keep the selection bar inside the viewport without squeezing 40px touch buttons: tighten <=430px (Chinese keeps labels from 375px up), icon-only <=540px in English and <=374px in any language, keeping spans for screen readers. */
+@media (max-width: 430px) {
+  .selbar { max-width: calc(100vw - 16px); gap: 2px; padding: 6px 4px 6px 10px; }
+  .selbar #sel-count { margin-right: 2px; }
+  .selbar .btn { padding: 0 10px; }
+}
+@media (max-width: 540px) {
+  :lang(en) .selbar .btn { position: relative; width: 36px; padding: 0; gap: 0; }
+  :lang(en) .selbar .btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+@media (max-width: 374px) {
+  .selbar #sel-count { font-size: var(--fs-sm); }
+  .selbar .btn { position: relative; width: 36px; padding: 0; gap: 0; }
+  .selbar .btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 /* Touch: every control stays at least 40px to tap, however tight the screen; this comes after the width rules above. */
 @media (pointer: coarse) {
   .icon-btn, .reel-btn, .reel-play, .sel-icon, .lb-btn, .now-nav { width: 40px; height: 40px; }
+  .selbar .btn { min-width: 40px; height: 40px; }
   .field select { height: 40px; }
   .seg { --seg-w: 40px; --seg-h: 40px; padding: 0; }
   .seg::before { top: 0; left: 0; }
