@@ -52,7 +52,7 @@ type Server struct {
 	adminOverview struct {
 		mu          sync.Mutex
 		built       time.Time
-		generations map[string]uint64
+		generations map[string]overviewGeneration
 		body        map[string]any
 	}
 	ready struct {
@@ -66,6 +66,12 @@ type Server struct {
 	Version string
 	// Notifier sends test alerts from the admin page; nil when no webhook is configured.
 	Notifier *notify.Notifier
+}
+
+type overviewGeneration struct {
+	store    uint64
+	failures int
+	retryAt  time.Time
 }
 
 func (s *Server) invalidateOverview() {

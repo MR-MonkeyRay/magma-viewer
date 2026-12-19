@@ -41,7 +41,7 @@
   const el = {
     bar: $('#bar'), main: $('#main'), toTop: $('#to-top'),
     boardSwitch: $('#board-switch'), boardMenu: $('#board-menu'), currentBoard: $('#current-board'),
-    history: $('#history'), historyBar: $('#history-bar'), gallery: $('#gallery'), summary: $('#summary'), empty: $('#empty'), pager: $('#pager'),
+    history: $('#history'), historyBar: $('#history-bar'), gallery: $('#gallery'), summary: $('#summary'), empty: $('#empty'), emptyText: $('#empty-text'), emptyWarn: $('#empty-warn'), emptyAdmin: $('#empty-admin'), pager: $('#pager'),
     now: $('#now'), nowImg: $('#now-img'), nowTime: $('#now-time'), nowAgo: $('#now-ago'), nowDate: $('#now-date'), nowDay: $('#now-day'), nowFacts: $('#now-facts'), nowDl: $('#now-dl'),
     nowBadge: $('#now-badge'), nowView: $('#now-view'), nowPrev: $('#now-prev'), nowNext: $('#now-next'), nowBack: $('#now-back'), reel: $('#reel'), reelTrack: $('#reel-track'),
     reelHeat: $('#reel-heat'), reelFill: $('#reel-fill'), reelHead: $('#reel-head'), reelTip: $('#reel-tip'), reelPlay: $('#reel-play'),
@@ -1816,20 +1816,68 @@
   el.nowView.addEventListener('pointerleave', () => el.nowView.classList.remove('near-prev', 'near-next'));
   el.nowBack.addEventListener('click', reelToLatest);
 
+  function failCardHTML(task, guestKey) {
+    if (!state.admin) {
+      return `<p class="now-warn-title"><svg aria-hidden="true"><use href="#i-alert"/></svg>${esc(t(guestKey))}</p>`;
+    }
+    const key = `fail.${task.code}`;
+    return `<p class="now-warn-title"><svg aria-hidden="true"><use href="#i-alert"/></svg>${esc(t('fail.title', { n: task.failures }))}</p>
+      <p>${esc(t(key) !== key ? t(key) : t('fail.other'))}</p>
+      <a class="linkish" href="/admin#boards/${encodeURIComponent(state.board)}/history">${esc(t('fail.details'))}</a>`;
+  }
+
+  const failCardMarkup = new WeakMap();
+
+  function setFailCard(node, task, guestKey, show) {
+    const focused = node.contains(document.activeElement);
+    node.hidden = !show;
+    if (!show) {
+      if (failCardMarkup.has(node)) {
+        node.innerHTML = '';
+        failCardMarkup.delete(node);
+      }
+      return;
+    }
+    const html = failCardHTML(task, guestKey);
+    if (failCardMarkup.get(node) !== html) {
+      failCardMarkup.set(node, html);
+      node.innerHTML = html;
+      if (focused) node.querySelector('a')?.focus({ preventScroll: true });
+    }
+  }
+
   // Repeated failures mean the picture may be out of date. Guests are told just that; admins get the reason and a
   // link to the run history in the admin console.
   function renderFail(task) {
     const failing = !!task && task.result === 'error' && task.failures > 0;
-    el.nowWarn.hidden = !failing;
-    if (!failing) return;
-    if (!state.admin) {
-      el.nowWarn.innerHTML = `<p class="now-warn-title"><svg><use href="#i-alert"/></svg>${t('fail.guest')}</p>`;
-      return;
+    setFailCard(el.nowWarn, task, 'fail.guest', failing);
+    renderEmpty();
+  }
+
+  function renderEmpty() {
+    const title = el.empty.querySelector('.empty-title');
+    title.textContent = t(state.board ? 'empty.title' : 'board.empty');
+    title.dataset.i18n = state.board ? 'empty.title' : 'board.empty';
+    const task = state.task;
+    const sync = task ? taskState(task) : '';
+    const paused = !!state.board && sync === 'paused';
+    const failing = !!state.board && !!task && sync === 'syncing' && task.result === 'error' && task.failures > 0;
+    el.emptyText.hidden = !state.board || failing;
+    if (state.board && !failing) {
+      const textKey = paused ? 'empty.paused' : 'empty.text';
+      el.emptyText.textContent = t(textKey);
+      el.emptyText.dataset.i18n = textKey;
     }
-    const key = `fail.${task.code}`;
-    el.nowWarn.innerHTML = `<p class="now-warn-title"><svg><use href="#i-alert"/></svg>${t('fail.title', { n: task.failures })}</p>
-      <p>${t(key) !== key ? t(key) : t('fail.other')}</p>
-      <a class="linkish" href="/admin#boards/${encodeURIComponent(state.board)}/history">${t('fail.details')}</a>`;
+    setFailCard(el.emptyWarn, task, 'fail.guestEmpty', failing);
+    const showAdmin = state.admin && (!state.board || paused);
+    el.emptyAdmin.hidden = !showAdmin;
+    if (showAdmin) {
+      const link = el.emptyAdmin.querySelector('a');
+      const linkKey = state.board ? 'empty.manage' : 'board.manage';
+      link.href = state.board ? `/admin#boards/${encodeURIComponent(state.board)}` : '/admin';
+      link.textContent = t(linkKey);
+      link.dataset.i18n = linkKey;
+    }
   }
 
   function renderTask() {
@@ -1863,10 +1911,7 @@
 
   function renderSummary() {
     el.empty.hidden = state.total > 0;
-    el.empty.querySelector('.empty-title').textContent = t(state.board ? 'empty.title' : 'board.empty');
-    el.empty.querySelector('.empty-title').dataset.i18n = state.board ? 'empty.title' : 'board.empty';
-    el.empty.querySelector('[data-i18n="empty.text"]').hidden = !state.board;
-    $('#empty-admin').hidden = !!state.board || !state.admin;
+    renderEmpty();
     el.summary.hidden = state.total === 0;
     const from = (state.page - 1) * state.size + 1;
     const to = from + state.items.length - 1;

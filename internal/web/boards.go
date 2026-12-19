@@ -87,12 +87,13 @@ func (s *Server) handleBoards(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAdminOverview(w http.ResponseWriter, _ *http.Request) {
 	s.adminOverview.mu.Lock()
-	generations := make(map[string]uint64)
+	generations := make(map[string]overviewGeneration)
 	for _, b := range s.boards.All() {
-		generations[b.ID] = 0 // Track inactive board IDs too, so removals invalidate the cache.
+		generations[b.ID] = overviewGeneration{} // Track inactive board IDs too, so removals invalidate the cache.
 		if b.Lifecycle == board.Active {
 			if rt, _, err := s.boards.Resolve(b.ID); err == nil {
-				generations[b.ID] = rt.Store.Generation()
+				status := rt.Fetcher.Status()
+				generations[b.ID] = overviewGeneration{store: rt.Store.Generation(), failures: status.Failures, retryAt: status.RetryAt}
 			}
 		}
 	}
