@@ -303,6 +303,7 @@
     hide(el.fresh);
     el.now.hidden = true;
     el.nowImg.removeAttribute('src');
+    nowShown = '';
     delete el.now.dataset.name;
     delete el.now.dataset.thumb;
     el.empty.hidden = true;
@@ -605,21 +606,25 @@
     node.addEventListener('animationend', onEnd);
   }
 
+  const hideSeq = new WeakMap(); // invalidates stale afterAnimation callbacks across show/hide cycles
   function show(node) {
-    node.classList.remove('leaving');
+    hideSeq.set(node, (hideSeq.get(node) || 0) + 1);
+    node.classList.remove('leaving', 'launching');
     node.hidden = false;
   }
 
   // Plays the node's .leaving animation, then hides it unless it was shown again meanwhile.
   function hide(node, then) {
     if (node.hidden || node.classList.contains('leaving')) return;
+    const seq = (hideSeq.get(node) || 0) + 1;
+    hideSeq.set(node, seq);
     node.classList.add('leaving');
     afterAnimation(node, () => {
-      if (!node.classList.contains('leaving')) return;
-      node.classList.remove('leaving');
+      if (hideSeq.get(node) !== seq) return;
+      node.classList.remove('leaving', 'launching', 'arriving');
       node.hidden = true;
       if (then) then();
-    });
+    }, node.classList.contains('launching') ? 1000 : undefined);
   }
 
   function openDialog(d) {
@@ -642,7 +647,45 @@
   // ---------- burst & number roll ----------
   const BURST_SHAPES = ['var(--heart-img)', 'var(--star)', 'var(--sparkle)'];
   let burstLayer = null, hopTimer = 0;
+  let landing = null; // pending hero celebration after clicking #fresh-btn: { armed, timer, onImg }
+  let topLaunchTimer = 0, topFly = null, topFlySeq = 0; // #to-top click animation and upward exit state
   const bursts = [], rolls = new Map(), seen = { total: 0, latest: '' };
+  function clearLanding() {
+    if (!landing) return;
+    clearTimeout(landing.timer);
+    if (landing.onImg) el.nowImg.removeEventListener('load', landing.onImg);
+    landing = null;
+  }
+  // Celebrates the hero once per pill click once at the top and once the new picture is drawn.
+  function checkLanding() {
+    if (!landing || !landing.armed) return;
+    if (reduced() || document.hidden || !onFirstPage() || el.now.hidden) { clearLanding(); return; }
+    if (window.scrollY > 8) return;
+    if (!el.now.dataset.name || nowShown !== el.now.dataset.name) return;
+    if (!el.nowImg.complete || !el.nowImg.naturalWidth) {
+      if (!landing.onImg) { landing.onImg = checkLanding; el.nowImg.addEventListener('load', landing.onImg); }
+      return;
+    }
+    markCached(el.now);
+    clearLanding();
+    celebrateNew();
+  }
+  function clearTopLaunch() {
+    clearTimeout(topLaunchTimer);
+    topLaunchTimer = 0;
+    el.toTop.classList.remove('launch');
+  }
+  function clearTopFly() {
+    if (!topFly) return;
+    clearTimeout(topFly.timer);
+    topFly = null;
+  }
+  function clearTopFx() {
+    clearTopLaunch();
+    clearTopFly();
+    topFlySeq++;
+    el.toTop.classList.remove('fly', 'hop');
+  }
   function dropBurst(b) {
     clearTimeout(b.t); b.g.remove();
     const i = bursts.indexOf(b); if (i >= 0) bursts.splice(i, 1);
@@ -653,6 +696,14 @@
     clearTimeout(hopTimer);
     $('#brand .brand-mark')?.classList.remove('hop');
     for (const r of [...rolls.values()]) r.stop();
+    clearLanding();
+    el.fresh.classList.remove('arriving');
+    if (el.fresh.classList.contains('launching')) {
+      hideSeq.set(el.fresh, (hideSeq.get(el.fresh) || 0) + 1);
+      el.fresh.classList.remove('leaving', 'launching');
+      el.fresh.hidden = true;
+    }
+    clearTopFx();
   }
   function burst(x, y, count = 10, spread = 44) {
     if (reduced() || document.hidden) return;
@@ -1054,6 +1105,7 @@
   let linking = false; // openLinked is opening the lightbox, as opposed to a click
   let linkFailedRestore = false; // the last picture link failed to load while being restored
   function leaveRoute() {
+    clearLanding();
     ++routeSeq;
     if (state.lbIndex < 0) { lbHistory = false; lbRestore = 0; } // a link still being restored no longer owns the entry
   }
@@ -1247,6 +1299,7 @@
       el.now.dataset.name = shown.name;
       if (shown.w) { el.nowImg.width = shown.w; el.nowImg.height = shown.h; }
       el.nowImg.src = frame;
+      nowShown = shown.name;
       return;
     }
     // A thumbnail shown by scrubbing or smooth playback is replaced by the preview once the picture holds still.
@@ -1267,17 +1320,21 @@
       nowWaits = false;
       if (shown.w) { el.nowImg.width = shown.w; el.nowImg.height = shown.h; }
       el.nowImg.src = src;
-      if (first || scrubbing || upgrade || !live) { markCached(el.now); return; }
+      nowShown = shown.name;
+      if (first || scrubbing || upgrade || !live) { markCached(el.now); checkLanding(); return; }
       replay(el.now, 'updated');
       if (!reduced()) {
         el.nowImg.animate([{ opacity: 0.3, filter: 'blur(8px)' }, { opacity: 1, filter: 'blur(0)' }], { duration: 700, easing: 'ease-out' });
       }
-      if (arrived) celebrateNew();
+      // While a pill click is in flight or scrolling up, defer celebration to checkLanding() so it plays once at the top.
+      if (landing) checkLanding();
+      else if (arrived) celebrateNew();
     };
     if (first) {
       if (shown.w) { el.nowImg.width = shown.w; el.nowImg.height = shown.h; }
       el.nowImg.src = thumb;
-    } else if (scrubbing && !upgrade) el.nowImg.src = thumb;
+      nowShown = shown.name;
+    } else if (scrubbing && !upgrade) { el.nowImg.src = thumb; nowShown = shown.name; }
     // Dragging along the strip passes many pictures: the preview waits until it is let go (see endReelDrag).
     nowWaits = !reel.dragging;
     if (reel.dragging) { el.now.dataset.thumb = shown.name; return; }
@@ -1292,6 +1349,8 @@
         nowWaits = false;
         el.now.dataset.thumb = shown.name;
         if (el.nowImg.getAttribute('src') !== thumb) el.nowImg.src = thumb;
+        nowShown = shown.name;
+        checkLanding();
       });
     };
     if (first) afterHero(loadPreview); else loadPreview();
@@ -1302,6 +1361,7 @@
   let nowVer = 0; // see renderNow
   let nowPic = null; // the preview loading for the big picture
   let nowWaits = false; // that preview, or its turn to load, is still to come
+  let nowShown = ''; // picture currently assigned to el.nowImg.src
   const REEL_SPEEDS = [0.5, 1, 2, 4];
   const REEL_FRAME = 140; // ms per picture at 1×
   // Playback quality: the 480px thumbnail, the 1600px preview (default) or the original file. Larger frames take
@@ -1895,6 +1955,7 @@
     if (useSlide) playSlide(exitSnap, slide, nowFresh);
     else if (flipSnap) playFlip(flipSnap);
     if (animate || useSlide || flip) observeReveal();
+    onScroll();
   }
 
   function markNew(before) {
@@ -3980,7 +4041,7 @@
             !el.history.contains(document.activeElement) && !foreground;
           if (idle) { await load({ silent: true }); recover(); return; } // load reschedules
         }
-        show(el.fresh);
+        showFresh();
       }
       recover(); // last, so that it asks for what the page shows now
     } catch (e) { /* offline: try again next tick */ }
@@ -4000,14 +4061,47 @@
   });
   setInterval(() => { if (!document.hidden) tickTimes(); }, 1000);
 
-  $('#fresh-btn').addEventListener('click', async () => {
+  const freshBtn = $('#fresh-btn');
+  function showFresh() {
+    const fresh = el.fresh.hidden || el.fresh.classList.contains('leaving');
+    show(el.fresh);
+    if (fresh && !reduced()) replay(el.fresh, 'arriving');
+  }
+  el.fresh.addEventListener('animationend', (e) => {
+    if (e.animationName === 'nudge') el.fresh.classList.remove('arriving');
+  });
+  freshBtn.addEventListener('click', async (e) => {
+    if (el.fresh.hidden || el.fresh.classList.contains('leaving')) return;
+    const wantLand = !reduced() && !document.hidden;
+    if (!reduced()) {
+      el.fresh.classList.remove('arriving');
+      el.fresh.classList.add('launching');
+      burstFrom(freshBtn, e, 8, 32);
+    }
     hide(el.fresh);
-    if (await goNewest() === false) show(el.fresh);
+    // goNewest() calls leaveRoute() synchronously, so arm the landing token right after starting it.
+    const pending = goNewest();
+    const token = wantLand ? (landing = { armed: false, timer: 0, onImg: null }) : null;
+    const ok = await pending;
+    if (ok === false) {
+      if (landing === token) clearLanding();
+      showFresh();
+      return;
+    }
+    if (ok !== true || landing !== token) {
+      if (landing === token) clearLanding();
+      return;
+    }
+    if (el.now.hidden || reduced() || document.hidden) { clearLanding(); return; }
+    token.armed = true;
+    token.timer = setTimeout(clearLanding, 3000);
+    checkLanding();
   });
 
   // ---------- layout ----------
   let scrollQueued = false;
   let histShift = 0; // px of the history toolbar hidden under the header while stuck
+  let topP = '';
   function onScroll() {
     scrollQueued = false;
     const y = window.scrollY;
@@ -4015,7 +4109,36 @@
     const stuck = el.historyBar.getBoundingClientRect().top <= el.bar.offsetHeight - histShift + 1 && y > 4;
     el.historyBar.classList.toggle('stuck', stuck);
     el.bar.classList.toggle('scrolled', y > 4 && !stuck);
-    el.toTop.classList.toggle('show', y > 800);
+    const showTop = y > 800;
+    if (showTop) {
+      if (el.toTop.classList.contains('fly')) { topFlySeq++; el.toTop.classList.remove('fly'); }
+      el.toTop.classList.add('show');
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      const p = (max > 0 ? Math.min(1, Math.max(0, y / max)) : 1).toFixed(4);
+      if (p !== topP) { topP = p; el.toTop.style.setProperty('--p', p); }
+      if (topFly) {
+        // Cancel the upward exit if the viewer scrolls back down or pauses below 800px.
+        if (y > topFly.y + 4) clearTopFly();
+        else {
+          topFly.y = y;
+          clearTimeout(topFly.timer);
+          topFly.timer = setTimeout(clearTopFly, 350);
+        }
+      }
+    } else {
+      const wasShown = el.toTop.classList.contains('show');
+      el.toTop.classList.remove('show', 'hop');
+      if (wasShown && topFly && !reduced()) {
+        clearTopFly();
+        clearTopLaunch();
+        const seq = ++topFlySeq;
+        el.toTop.classList.add('fly');
+        afterAnimation(el.toTop, () => { if (seq === topFlySeq) el.toTop.classList.remove('fly'); }, 1000);
+      } else if (topFly) {
+        clearTopFly();
+      }
+    }
+    if (y <= 8) checkLanding();
   }
   window.addEventListener('scroll', () => {
     if (tilt.tile || tilt.raf) clearTilt();
@@ -4023,7 +4146,30 @@
     scrollQueued = true;
     requestAnimationFrame(onScroll);
   }, { passive: true });
-  el.toTop.addEventListener('click', scrollToTop);
+  el.toTop.addEventListener('animationend', (e) => {
+    if (e.target === el.toTop && e.animationName === 'top-squash') clearTopLaunch();
+    else if (e.animationName === 'nudge') el.toTop.classList.remove('hop');
+  });
+  // Trigger hover hop on pointerenter so finishing a click launch under a stationary cursor does not hop again.
+  el.toTop.addEventListener('pointerenter', (e) => {
+    if (e.pointerType !== 'touch' && !reduced() && el.toTop.classList.contains('show') && !el.toTop.classList.contains('launch')) {
+      replay(el.toTop, 'hop');
+    }
+  });
+  el.toTop.addEventListener('click', (e) => {
+    if (!el.toTop.classList.contains('show')) return;
+    if (!reduced()) {
+      el.toTop.classList.remove('hop');
+      if (!el.toTop.classList.contains('launch')) {
+        burstFrom(el.toTop, e, 6, 30);
+        el.toTop.classList.add('launch');
+        topLaunchTimer = setTimeout(clearTopLaunch, 1000);
+      }
+      clearTopFly();
+      topFly = { y: window.scrollY, timer: setTimeout(clearTopFly, 1000) };
+    }
+    scrollToTop();
+  });
 
   // Sticky day headers and the "new images" pill sit just below the header and the history toolbar, whose heights wrap.
   // When the toolbar's heading wraps onto its own row, that row slides under the header and only the controls stay.
@@ -4049,6 +4195,7 @@
     resizeTimer = setTimeout(() => {
       if (state.lbIndex >= 0) fitImage();
       if (zoom.on) { clampPan(); applyZoom(); }
+      onScroll();
     }, 150);
   });
   // Back and Forward between pages, or a link pasted into the address bar.

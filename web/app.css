@@ -873,10 +873,26 @@ a.linkish { text-decoration: none; }
 .sel-icon:hover { background: var(--pigment-soft); }
 .sel-icon:active { transform: scale(0.92); }
 
-.fresh { position: fixed; top: calc(var(--bar-h) + var(--hist-h) - var(--hist-shift) + 12px); left: 50%; transform: translateX(-50%); z-index: 10; animation: drop-in .45s var(--spring); }
-.fresh.leaving { animation: drop-out .2s var(--ease) forwards; }
-@keyframes drop-in { from { opacity: 0; transform: translate(-50%, -16px); } }
+/* Centred with translateX(-50%), so every keyframe on .fresh keeps that offset. */
+.fresh {
+  position: fixed; top: calc(var(--bar-h) + var(--hist-h) - var(--hist-shift) + 12px); left: 50%;
+  transform: translateX(-50%); transform-origin: 50% 80%; z-index: 10;
+  animation: drop-in .5s var(--spring);
+}
+.fresh.leaving { pointer-events: none; animation: drop-out .2s var(--ease) forwards; }
+.fresh.leaving.launching { animation: fresh-launch .38s var(--ease-out) forwards; }
+@keyframes drop-in {
+  from { opacity: 0; transform: translate(-50%, -36px) scale(.86); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
 @keyframes drop-out { to { opacity: 0; transform: translate(-50%, -16px); } }
+/* Stay opaque until 65% so the child arrow is clearly visible above the pill before both rise and fade. */
+@keyframes fresh-launch {
+  0% { opacity: 1; transform: translate(-50%, 0) scale(1); animation-timing-function: ease-in-out; }
+  20% { opacity: 1; transform: translate(-50%, 3px) scale(1.09, .84); animation-timing-function: var(--ease-out); }
+  65% { opacity: 1; transform: translate(-50%, -14px) scale(.94, 1.07); animation-timing-function: ease-in; }
+  100% { opacity: 0; transform: translate(-50%, -48px) scale(.86, 1.06); }
+}
 .fresh button {
   display: inline-flex; align-items: center; gap: 6px;
   border: 2px solid var(--outline); border-radius: 999px; padding: 5px 16px 5px 10px; background: var(--live); color: var(--live-ink);
@@ -884,8 +900,26 @@ a.linkish { text-decoration: none; }
   transition: transform .2s var(--spring);
 }
 .fresh button:hover { transform: translateY(-1px) scale(1.03); }
-.fresh button svg { animation: nudge 1.4s var(--ease) infinite; }
-@keyframes nudge { 50% { transform: translateY(-3px); } }
+.fresh.launching button { transform: none; transition: none; }
+/* Finite hop on arrival (cleared after animationend) and again on hover or focus; never runs forever. */
+.fresh.arriving:not(.leaving):not(.launching) button svg { animation: nudge .46s var(--ease) .42s 3; }
+.fresh:not(.leaving):not(.launching) button:is(:hover, :focus) svg { animation: nudge .46s var(--ease) 3; }
+.fresh.launching button svg { animation: fresh-arrow .38s var(--ease-out) forwards; }
+@keyframes nudge {
+  0%, 100% { transform: translateY(0); }
+  24% { transform: translateY(1px) scale(1.08, .92); }
+  56% { transform: translateY(-4px) scale(.94, 1.08); }
+  82% { transform: translateY(.5px); }
+}
+/* Switch from --live-ink to --pigment while crossing the pill's rim so the arrow stays readable over the page. */
+@keyframes fresh-arrow {
+  0% { opacity: 1; color: var(--live-ink); transform: translateY(0) scale(1); animation-timing-function: ease-in-out; }
+  20% { opacity: 1; color: var(--live-ink); transform: translateY(2px) scale(1.12, .85); animation-timing-function: ease-in; }
+  26% { opacity: 1; color: var(--live-ink); transform: translateY(-4px) scale(.94, 1.1); animation-timing-function: linear; }
+  40% { opacity: 1; color: var(--pigment); transform: translateY(-19px) scale(.88, 1.18); animation-timing-function: var(--ease-out); }
+  58% { opacity: 1; color: var(--pigment); transform: translateY(-27px) scale(.9, 1.12); animation-timing-function: ease-in; }
+  100% { opacity: 0; color: var(--pigment); transform: translateY(-36px) scale(.82, 1.12); }
+}
 
 /* Sticky before the footer: floats while scrolling, then rests in main's bottom padding above the footer icons. */
 .to-top {
@@ -893,12 +927,48 @@ a.linkish { text-decoration: none; }
   align-self: flex-end; flex: none;
   display: grid; place-items: center; width: 42px; height: 42px; margin: -42px max(20px, env(safe-area-inset-right)) 0 0; padding: 0;
   border: 2px solid var(--outline); border-radius: 50%; background: var(--raised); color: var(--ink);
-  box-shadow: var(--pop); cursor: pointer;
-  opacity: 0; visibility: hidden; transform: translateY(12px) scale(0.9);
+  box-shadow: var(--pop); cursor: pointer; transform-origin: 50% 80%;
+  opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(12px) scale(0.9);
   transition: opacity .25s, visibility .25s, transform .3s var(--spring), border-color .15s, color .15s;
 }
-.to-top.show { opacity: 1; visibility: visible; transform: none; }
+/* Reading progress ring inside the outline; --p is updated from onScroll with no transition so it tracks scroll 1:1. */
+.to-top::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; padding: 3px; pointer-events: none;
+  background: conic-gradient(var(--pigment) calc(var(--p, 0) * 1turn), color-mix(in srgb, var(--pigment) 16%, transparent) 0);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* Keep the arrow above the ring as it shoots out past the top edge. */
+.to-top svg { position: relative; }
+.to-top.show { opacity: 1; visibility: visible; pointer-events: auto; transform: none; }
 .to-top.show:hover { color: var(--pigment); transform: translateY(-2px); }
+.to-top.show.hop:not(.launch) svg { animation: nudge .46s var(--ease) 1; }
+.to-top.show.launch { animation: top-squash .46s var(--ease-out); }
+.to-top.show.launch svg { animation: top-arrow .46s var(--ease-out); }
+.to-top.fly { pointer-events: none; visibility: visible; animation: top-fly .32s var(--ease-out) forwards; }
+@keyframes top-squash {
+  0% { transform: scale(1); animation-timing-function: ease-in-out; }
+  14% { transform: translateY(2px) scale(1.14, .84); animation-timing-function: var(--ease-out); }
+  40% { transform: translateY(-4px) scale(.92, 1.1); animation-timing-function: ease-in-out; }
+  72% { transform: translateY(1px) scale(1.03, .97); animation-timing-function: ease-out; }
+  100% { transform: none; }
+}
+/* Clear the 21px rim at full opacity in --pigment, fade quickly, then bring a fresh arrow in from below. */
+@keyframes top-arrow {
+  0% { opacity: 1; color: inherit; transform: translateY(0) scale(1); animation-timing-function: ease-in-out; }
+  14% { opacity: 1; color: inherit; transform: translateY(3px) scale(1.12, .85); animation-timing-function: ease-in; }
+  20% { opacity: 1; color: inherit; transform: translateY(-4px) scale(.94, 1.12); animation-timing-function: linear; }
+  32% { opacity: 1; color: var(--pigment); transform: translateY(-22px) scale(.86, 1.2); animation-timing-function: var(--ease-out); }
+  46% { opacity: 1; color: var(--pigment); transform: translateY(-35px) scale(.9, 1.12); animation-timing-function: ease-in; }
+  60% { opacity: 0; color: var(--pigment); transform: translateY(-42px) scale(.84, 1.1); }
+  61% { opacity: 0; color: inherit; transform: translateY(14px) scale(.88, 1.1); animation-timing-function: var(--ease-out); }
+  85% { opacity: 1; color: inherit; transform: translateY(-2px) scale(.98, 1.03); animation-timing-function: ease-out; }
+  100% { opacity: 1; color: inherit; transform: translateY(0) scale(1); }
+}
+@keyframes top-fly {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(-32px) scale(.84); }
+}
 .has-selbar .to-top { bottom: 84px; }
 
 .toast {
