@@ -245,26 +245,9 @@ func parseV1Time(v string, loc *time.Location, upper bool) (time.Time, bool) {
 		if upper {
 			day = day.AddDate(0, 0, 1) // advance the calendar date before applying the zone
 		}
-		return v1DayStart(day, loc), true
+		return dayStart(day, loc), true
 	}
 	// An unescaped "+08:00" in a query arrives as a space.
 	t, err := time.Parse(time.RFC3339, strings.ReplaceAll(v, " ", "+"))
 	return t, err == nil
-}
-
-// v1DayStart finds the first instant of a civil date (given as midnight UTC).
-// Try the offsets in chronological order: midnight can repeat or be skipped.
-func v1DayStart(day time.Time, loc *time.Location) time.Time {
-	for t := day.Add(-24 * time.Hour).In(loc); ; {
-		_, offset := t.Zone()
-		midnight := day.Add(-time.Duration(offset) * time.Second)
-		if midnight.Before(t) {
-			return t // the clock jumped past midnight at this transition
-		}
-		_, next := t.ZoneBounds()
-		if next.IsZero() || midnight.Before(next) {
-			return midnight.In(loc)
-		}
-		t = next
-	}
 }

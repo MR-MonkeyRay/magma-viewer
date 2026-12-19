@@ -984,6 +984,42 @@ func TestListDate(t *testing.T) {
 	}
 }
 
+func TestListDateBoundaries(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	// UTC file times for local 23:30 the night before, the first instant
+	// of the day, 23:30 that evening, and 00:30 the next day.
+	for _, tc := range []struct{ zone, date, before, first, last, after string }{
+		{"America/Santiago", "2026-09-06", "20260906-033000", "20260906-040000", "20260907-023000", "20260907-033000"},
+		{"Africa/Cairo", "2026-04-24", "20260423-213000", "20260423-220000", "20260424-203000", "20260424-213000"},
+		{"Asia/Shanghai", "2026-09-06", "20260905-153000", "20260905-160000", "20260906-153000", "20260906-163000"},
+	} {
+		t.Run(tc.zone, func(t *testing.T) {
+			s, boards, _ := newTestWebServer(t, &config.Config{}, false)
+			b := createBoard(t, boards, "Dates", false)
+			rt, _, err := boards.Resolve(b.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			suffix := "_" + strings.Repeat("a", 32) + ".png"
+			for _, stamp := range []string{tc.before, tc.first, tc.last, tc.after} {
+				if err := rt.Store.Import(strings.NewReader("img"), stamp+suffix); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h := s.Handler()
+			for _, order := range []struct{ sort, want string }{{"asc", tc.first}, {"desc", tc.last}} {
+				target := "/api/images?board=" + b.ID + "&date=" + tc.date + "&tz=" + tc.zone + "&sort=" + order.sort
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+				m := decode(t, w.Result())
+				if m["focus"] != order.want+suffix || m["page"] != 1.0 {
+					t.Errorf("%s: focus %v page %v, want %s page 1", order.sort, m["focus"], m["page"], order.want+suffix)
+				}
+			}
+		})
+	}
+}
+
 func TestReadyz(t *testing.T) {
 	s, _, rt := newTestWebServer(t, &config.Config{}, true)
 	handler := s.Handler()

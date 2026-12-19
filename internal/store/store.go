@@ -365,22 +365,20 @@ func ByName(name string) Locator {
 	}
 }
 
-// ByDay locates the item that opens the day starting at day in reading
-// order: the newest one on or before it (newest first), or the oldest on or
-// after it (oldest first). A day without pictures lands on its nearest
+// ByDay locates the oldest item at or after the day's start (asc), or the
+// newest item strictly before the next day's start (desc). The caller supplies
+// the corresponding boundary. A day without pictures lands on its nearest
 // neighbour in reading direction.
-func ByDay(day time.Time, asc bool) Locator {
+func ByDay(boundary time.Time, asc bool) Locator {
 	return func(items []Item, _ map[string]int) (int, bool) {
 		if len(items) == 0 {
 			return 0, false
 		}
-		before := func(t time.Time) int { // first position saved before t
-			return sort.Search(len(items), func(i int) bool { return items[i].Time.Before(t) })
-		}
+		i := sort.Search(len(items), func(i int) bool { return items[i].Time.Before(boundary) })
 		if asc {
-			return max(before(day)-1, 0), true
+			return max(i-1, 0), true
 		}
-		return min(before(day.AddDate(0, 0, 1)), len(items)-1), true
+		return min(i, len(items)-1), true
 	}
 }
 

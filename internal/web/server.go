@@ -303,11 +303,31 @@ func (s *Server) locator(r *http.Request, asc bool) store.Locator {
 	if name := q.Get("around"); name != "" {
 		return store.ByName(name)
 	}
-	day, err := time.ParseInLocation(time.DateOnly, q.Get("date"), s.zone(q.Get("tz")))
+	day, err := time.Parse(time.DateOnly, q.Get("date"))
 	if err != nil {
 		return nil
 	}
-	return store.ByDay(day, asc)
+	if !asc {
+		day = day.AddDate(0, 0, 1) // advance the calendar date before applying the zone
+	}
+	return store.ByDay(dayStart(day, s.zone(q.Get("tz"))), asc)
+}
+
+// dayStart finds the first instant of a civil date (given as midnight UTC).
+// Try the offsets in chronological order: midnight can repeat or be skipped.
+func dayStart(day time.Time, loc *time.Location) time.Time {
+	for t := day.Add(-24 * time.Hour).In(loc); ; {
+		_, offset := t.Zone()
+		midnight := day.Add(-time.Duration(offset) * time.Second)
+		if midnight.Before(t) {
+			return t // the clock jumped past midnight at this transition
+		}
+		_, next := t.ZoneBounds()
+		if next.IsZero() || midnight.Before(next) {
+			return midnight.In(loc)
+		}
+		t = next
+	}
 }
 
 // zone resolves a viewer's IANA zone name, falling back to the server's.
