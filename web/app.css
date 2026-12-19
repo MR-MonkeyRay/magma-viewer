@@ -744,17 +744,6 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
 .view-grid .tile.selected .tile-open img { transform: scale(0.9); border-radius: 10px; }
 .tile.selected .tile-check { opacity: 1; transform: none; background: var(--accent); border-color: var(--outline); color: var(--pigment-ink); }
 .tile.selected .tile-check svg { animation: pop .35s var(--spring); }
-/* Picking a picture puffs out a little heart. */
-.tile-check::before {
-  content: ""; position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px;
-  background: var(--heart-img) center / contain no-repeat; opacity: 0; pointer-events: none;
-}
-.tile.hearted .tile-check::before { animation: heart-puff .8s var(--ease-out); }
-@keyframes heart-puff {
-  0% { opacity: 0; transform: translateY(0) scale(.4); }
-  25% { opacity: 1; transform: translate(-14px, -4px) scale(1.15); }
-  100% { opacity: 0; transform: translate(-38px, 4px) scale(.8) rotate(-20deg); }
-}
 .view-grid .tile.selected .tile-dl { visibility: hidden; }
 @keyframes pop { from { transform: scale(0); } }
 .selecting .tile-open { cursor: pointer; }
@@ -1470,6 +1459,36 @@ a.linkish { text-decoration: none; }
 .tour-dots { display: flex; gap: 5px; margin-inline-end: auto; }
 .tour-dots i { width: 7px; height: 7px; border-radius: 999px; background: var(--line); transition: width .3s var(--spring), background-color .3s; }
 .tour-dots i.on { width: 18px; background: var(--accent); }
+
+/* ---------- burst & number roll (gallery only) ---------- */
+.burst-layer { position: fixed; inset: 0; z-index: 90; overflow: hidden; pointer-events: none; }
+.burst { position: absolute; left: 0; top: 0; }
+.burst-p {
+  position: absolute; left: 0; top: 0; width: var(--s, 14px); height: var(--s, 14px);
+  background: var(--img) center / contain no-repeat; will-change: transform, opacity;
+  animation: burst-pop var(--t, 620ms) var(--ease-out) forwards;
+}
+@keyframes burst-pop {
+  0% { opacity: 0; transform: translate(0, 0) translate(-50%, -50%) scale(.35) rotate(0deg); }
+  18% { opacity: 1; }
+  68% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) translate(-50%, -50%) scale(.9) rotate(var(--r)); }
+}
+#brand .brand-mark.hop { animation: m-hop .55s var(--ease); }
+@keyframes m-hop {
+  0%, 100% { transform: none; }
+  18% { transform: translateY(1px) scale(1.1, .9); }
+  48% { transform: translateY(-9px) rotate(-6deg) scale(.94, 1.08); }
+  76% { transform: translateY(1px) scale(1.05, .96); }
+}
+/* clip preserves text baseline inside flex/grid items where overflow: hidden would shift it. */
+.num-roll { position: relative; display: grid; overflow: clip; font-style: normal; }
+.num-roll.num-down { --dir: -1; }
+.num-roll > i { grid-area: 1 / 1; font-style: normal; white-space: nowrap; }
+.num-old { position: absolute; left: 0; top: 0; animation: roll-out .3s var(--ease) forwards; }
+.num-new { animation: roll-in .3s var(--ease); }
+@keyframes roll-out { to { opacity: 0; transform: translateY(calc(var(--dir, 1) * -75%)); } }
+@keyframes roll-in { from { opacity: 0; transform: translateY(calc(var(--dir, 1) * 75%)); } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

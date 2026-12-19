@@ -296,6 +296,7 @@
     awaitUntil = 0;
     stopVideo();
     closeDialog(el.videoDialog, true);
+    clearFx(); seen.total = 0; seen.latest = '';
     Object.assign(state, { board: id, page: 1, date: null, items: [], total: 0, pages: 1, latest: undefined, task: null, lastIndex: null });
     el.gallery.innerHTML = '';
     clearSelection();
@@ -469,7 +470,7 @@
       const r = node.getBoundingClientRect();
       if (!inView(r, 120)) continue;
       const clone = node.cloneNode(true);
-      clone.classList.remove('landed', 'is-new', 'hearted');
+      clone.classList.remove('landed', 'is-new');
       placeBox(clone, r, galleryRect);
       exit.appendChild(clone);
     }
@@ -636,6 +637,68 @@
       d.classList.remove('closing');
       d.close();
     }, 250);
+  }
+
+  // ---------- burst & number roll ----------
+  const BURST_SHAPES = ['var(--heart-img)', 'var(--star)', 'var(--sparkle)'];
+  let burstLayer = null, hopTimer = 0;
+  const bursts = [], rolls = new Map(), seen = { total: 0, latest: '' };
+  function dropBurst(b) {
+    clearTimeout(b.t); b.g.remove();
+    const i = bursts.indexOf(b); if (i >= 0) bursts.splice(i, 1);
+    if (!bursts.length && burstLayer) { burstLayer.remove(); burstLayer = null; }
+  }
+  function clearFx() {
+    while (bursts.length) dropBurst(bursts[0]);
+    clearTimeout(hopTimer);
+    $('#brand .brand-mark')?.classList.remove('hop');
+    for (const r of [...rolls.values()]) r.stop();
+  }
+  function burst(x, y, count = 10, spread = 44) {
+    if (reduced() || document.hidden) return;
+    if (!burstLayer) { burstLayer = makeLayer('burst-layer'); document.body.appendChild(burstLayer); }
+    while (bursts.length >= 4) dropBurst(bursts[0]);
+    const g = Object.assign(document.createElement('div'), { className: 'burst' });
+    g.style.transform = `translate(${x}px, ${y}px)`;
+    let maxDur = 0;
+    for (let k = 0; k < count; k++) {
+      const p = Object.assign(document.createElement('i'), { className: 'burst-p' });
+      const a = (Math.PI * 2 * k) / count + (Math.random() - 0.5) * 0.45, d = spread * (0.6 + Math.random() * 0.55);
+      const dur = Math.round(520 + Math.random() * 200);
+      maxDur = Math.max(maxDur, dur);
+      p.style.cssText = `--dx:${(Math.cos(a) * d).toFixed(1)}px;--dy:${(Math.sin(a) * d - 10).toFixed(1)}px;--r:${((Math.random() - 0.5) * 90).toFixed(1)}deg;--s:${(11 + Math.random() * 7).toFixed(1)}px;--t:${dur}ms;--img:${BURST_SHAPES[k % 3]}`;
+      g.appendChild(p);
+    }
+    burstLayer.appendChild(g);
+    const b = { g };
+    b.t = setTimeout(() => dropBurst(b), maxDur + 60);
+    bursts.push(b);
+  }
+  // Keyboard-triggered clicks carry no pointer coordinates (detail === 0); burst from the control's centre then.
+  function burstFrom(node, e, count, spread) {
+    if (!node || !node.isConnected) return;
+    if (e && e.detail > 0 && (e.clientX || e.clientY)) { burst(e.clientX, e.clientY, count, spread); return; }
+    const r = node.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) burst(r.left + r.width / 2, r.top + r.height / 2, count, spread);
+  }
+  function celebrateNew() {
+    if (reduced() || document.hidden) return;
+    const mark = $('#brand .brand-mark');
+    if (mark) { replay(mark, 'hop'); clearTimeout(hopTimer); hopTimer = setTimeout(() => mark.classList.remove('hop'), 600); }
+    const r = state.lbIndex < 0 && !document.querySelector('dialog[open]') && visibleRect(el.nowImg);
+    if (!r) return;
+    const top = Math.max(r.top, el.bar.offsetHeight), bot = Math.min(r.bottom, innerHeight);
+    if (bot - top >= 24) burst(r.left + r.width / 2, (top + bot) / 2, 12, 76);
+  }
+  // Keeps the final value in .sr-only so screen readers never read the outgoing number, then restores plain text.
+  function rollText(node, from, to, dir = 1) {
+    rolls.get(node)?.stop();
+    if (reduced() || document.hidden || !from || from === to) { node.textContent = to; return; }
+    node.innerHTML = `<i class="sr-only">${esc(to)}</i><i class="num-roll${dir < 0 ? ' num-down' : ''}" aria-hidden="true"><i class="num-old">${esc(from)}</i><i class="num-new">${esc(to)}</i></i>`;
+    let done = false;
+    const stop = () => { if (done) return; done = true; clearTimeout(t); rolls.delete(node); if (node.isConnected) node.textContent = to; };
+    const t = setTimeout(stop, 340);
+    rolls.set(node, { val: to, stop });
   }
 
   let busyCount = 0;
@@ -1133,6 +1196,7 @@
   function renderNow() {
     const latest = onFirstPage() ? state.latest : null;
     if (latest === undefined) return; // the first page has not arrived: keep the placeholder
+    const wasHidden = el.now.hidden || el.now.classList.contains('pending');
     el.now.classList.remove('pending');
     el.now.hidden = !latest;
     if (!latest) {
@@ -1153,9 +1217,13 @@
     if (!live && focused === more) el.nowBack.focus({ preventScroll: true });
     if (live && focused === el.nowBack) (more.offsetParent ? more : $('#now-zoom')).focus({ preventScroll: true });
     renderNowDay(d);
+    const arrived = live && !reel.playing && !reel.dragging && !!seen.latest && seen.latest !== latest.name;
+    if (live) seen.latest = latest.name;
+    const nextTime = fmtHM(d), prevRoll = rolls.get(el.nowTime), prevTime = prevRoll ? prevRoll.val : el.nowTime.textContent;
     el.nowTime.dateTime = shown.time;
     el.nowTime.title = fmtFull(d);
-    el.nowTime.textContent = fmtHM(d);
+    if (arrived && !wasHidden && prevTime && prevTime !== nextTime) rollText(el.nowTime, prevTime, nextTime, 1);
+    else if (!(prevRoll && prevRoll.val === nextTime && !wasHidden)) { prevRoll?.stop(); el.nowTime.textContent = nextTime; }
     el.nowAgo.dataset.ago = shown.time;
     el.nowAgo.textContent = fmtAgo(d, false); // the short form tickTimes keeps it in (no data-saved)
     const idx = reel.items.findIndex((it) => it.name === shown.name);
@@ -1204,6 +1272,7 @@
       if (!reduced()) {
         el.nowImg.animate([{ opacity: 0.3, filter: 'blur(8px)' }, { opacity: 1, filter: 'blur(0)' }], { duration: 700, easing: 'ease-out' });
       }
+      if (arrived) celebrateNew();
     };
     if (first) {
       if (shown.w) { el.nowImg.width = shown.w; el.nowImg.height = shown.h; }
@@ -1742,9 +1811,15 @@
     const from = (state.page - 1) * state.size + 1;
     const to = from + state.items.length - 1;
     const since = overview.first ? new Date(overview.first) : null;
-    el.summary.innerHTML = state.total
-      ? `<strong>${fmtNum(state.total)}</strong> ${t('summary.images', { n: state.total })}${since ? `<span>${t('summary.since', { date: fmtMonthDay(since) })}</span>` : ''}${state.pages > 1 ? `<span>${t('summary.range', { from: fmtNum(from), to: fmtNum(to) })}</span>` : ''}`
-      : '';
+    const prevTotal = seen.total, prevStrong = el.summary.firstElementChild, active = prevStrong && rolls.get(prevStrong);
+    seen.total = state.total;
+    const num = state.total ? fmtNum(state.total) : '';
+    const rest = state.total ? ` ${t('summary.images', { n: state.total })}${since ? `<span>${t('summary.since', { date: fmtMonthDay(since) })}</span>` : ''}${state.pages > 1 ? `<span>${t('summary.range', { from: fmtNum(from), to: fmtNum(to) })}</span>` : ''}` : '';
+    // Keep a rolling <strong> connected when loadOverview() refreshes the suffix right after load().
+    if (active && active.val === num) { while (prevStrong.nextSibling) prevStrong.nextSibling.remove(); prevStrong.insertAdjacentHTML('afterend', rest); return; }
+    active?.stop();
+    el.summary.innerHTML = state.total ? `<strong>${num}</strong>${rest}` : '';
+    if (prevStrong && prevTotal > 0 && state.total > 0 && state.total !== prevTotal) rollText(el.summary.firstElementChild, fmtNum(prevTotal), num, state.total - prevTotal);
   }
 
   // A day can run across pages: the header gives the whole day's count and this page's share of it.
@@ -1985,9 +2060,6 @@
     el.gallery.querySelectorAll('.tile[data-i]').forEach((t) => {
       const it = state.items[t.dataset.i];
       const on = state.selected.has(it.name);
-      // The heart puffs only when a picture is newly picked; redrawn tiles arrive already selected.
-      if (on && !t.classList.contains('selected')) t.classList.add('hearted');
-      else if (!on) t.classList.remove('hearted');
       t.classList.toggle('selected', on);
       t.querySelector('.tile-check').setAttribute('aria-pressed', String(on));
     });
@@ -2603,9 +2675,10 @@
     applyZoom();
   }
 
-  function lbToggleSelect() {
+  function lbToggleSelect(e) {
     if (state.lbIndex < 0) return;
-    toggleSelect(state.items[state.lbIndex].name);
+    const name = state.items[state.lbIndex].name;
+    if (toggleSelect(name) && state.selected.has(name)) burstFrom(el.lbSelect, e instanceof MouseEvent ? e : null);
     state.lastIndex = state.lbIndex;
     renderSelection();
   }
@@ -3059,7 +3132,7 @@
     const it = state.items[i];
     if (e.target.closest('.tile-check') || (e.target.closest('.tile-open') && selecting())) {
       if (e.shiftKey && state.lastIndex !== null && state.lastIndex !== i && state.items[state.lastIndex]) selectRange(state.lastIndex, i);
-      else toggleSelect(it.name);
+      else if (toggleSelect(it.name) && state.selected.has(it.name)) burstFrom(e.target.closest('.tile-check, .tile-open') || tile, e);
       state.lastIndex = i;
       renderSelection();
     } else if (e.target.closest('.tile-open')) {
@@ -3083,7 +3156,10 @@
       if (!it || !tile.isConnected) return;
       swallowClick = true;
       setSelectMode(true);
-      if (!state.selected.has(it.name) && toggleSelect(it.name)) state.lastIndex = i;
+      if (!state.selected.has(it.name) && toggleSelect(it.name)) {
+        state.lastIndex = i;
+        burstFrom(tile.querySelector('.tile-check'));
+      }
       renderSelection();
       if (navigator.vibrate) navigator.vibrate(15);
     }, 500) };
@@ -3186,6 +3262,12 @@
     if (new URL(href, location.href).pathname === '/download/all') preflight(href + '&check=1').then((ok) => ok && download(href));
     else downloadFile(href, a.getAttribute('download') || '');
   });
+  // Capture runs before a button removes or moves itself (e.g. Retry or tour steps); skip modal dialogs in the top layer.
+  document.addEventListener('click', (e) => {
+    const btn = e.button === 0 && e.target instanceof Element && e.target.closest('.btn.primary');
+    if (!btn || btn.matches(':disabled') || btn.classList.contains('loading') || btn.getAttribute('aria-disabled') === 'true' || btn.getAttribute('aria-busy') === 'true' || btn.closest('dialog')) return;
+    burstFrom(btn, e);
+  }, true);
 
   // ---------- events: lightbox ----------
   $('#lb-close').addEventListener('click', () => closeLightbox());
@@ -3906,7 +3988,7 @@
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) return;
+    if (document.hidden) { clearFx(); return; }
     tickTimes();
     if (Date.now() - lastPoll > 15000) poll(); else schedulePoll();
   });
@@ -3988,7 +4070,7 @@
   fineHover.addEventListener('change', () => { if (!fineHover.matches) clearTilt(); });
   motion.addEventListener('change', () => {
     stillMascots();
-    if (reduced()) { stopMoves(); clearReveal(); }
+    if (reduced()) { stopMoves(); clearReveal(); clearFx(); }
   });
 
   i18n.apply();
