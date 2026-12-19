@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -882,6 +884,70 @@ func TestImageCacheHeaders(t *testing.T) {
 	}
 	if r := rawGet(t, srv.URL+"/img/manual.png"); r.Header.Get("Cache-Control") != "public, max-age=86400" {
 		t.Fatalf("hand-dropped image: %q", r.Header.Get("Cache-Control"))
+	}
+}
+
+func TestThumbFallbackCacheHeaders(t *testing.T) {
+	srv, _, st := newTestServerStore(t, 0)
+	// Block writes even as root, before the image can be warmed.
+	thumbs := filepath.Join(st.Dir(), ".thumbs")
+	if err := os.Remove(thumbs); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(thumbs, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	const name = "20261020-120000_0123456789abcdef0123456789abcdef.png"
+	var original bytes.Buffer
+	if err := png.Encode(&original, image.NewGray(image.Rect(0, 0, 1601, 16))); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Import(bytes.NewReader(original.Bytes()), name); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(st.Dir(), name), past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	var modified string
+	for _, route := range []string{"/thumb/", "/preview/"} {
+		r := rawGet(t, srv.URL+route+name)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.StatusCode != http.StatusOK || !bytes.Equal(body, original.Bytes()) {
+			t.Fatalf("%s fallback: %s, want 200 with original PNG", route, r.Status)
+		}
+		if cache := r.Header.Get("Cache-Control"); cache != "no-cache" {
+			t.Errorf("%s fallback: Cache-Control = %q, want no-cache", route, cache)
+		}
+		if route == "/thumb/" {
+			modified = r.Header.Get("Last-Modified")
+			if modified != past.UTC().Format(http.TimeFormat) {
+				t.Fatalf("thumb fallback: Last-Modified = %q", modified)
+			}
+		}
+	}
+	if r := rawGet(t, srv.URL+"/img/"+name); r.StatusCode != http.StatusOK || r.Header.Get("Cache-Control") != immutable {
+		t.Fatalf("original: %s, cache=%q", r.Status, r.Header.Get("Cache-Control"))
+	}
+
+	if err := os.Remove(thumbs); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(thumbs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*http.Response{
+		rawGet(t, srv.URL+"/thumb/"+name, "If-Modified-Since", modified),
+		rawGet(t, srv.URL+"/preview/"+name),
+	} {
+		if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "image/jpeg" || r.Header.Get("Cache-Control") != immutable {
+			t.Errorf("%s after recovery: %s, type=%q cache=%q", r.Request.URL.Path, r.Status, r.Header.Get("Content-Type"), r.Header.Get("Cache-Control"))
+		}
 	}
 }
 
