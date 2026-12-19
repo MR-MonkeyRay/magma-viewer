@@ -50,7 +50,7 @@ func loadAssets(static fs.FS) (map[string]asset, error) {
 	// The pages link their stylesheets and scripts with their content hash, so
 	// a release reaches every browser at once even past a cache (a CDN's
 	// browser TTL, say) that keeps the plain URLs for hours.
-	for _, p := range []string{"index.html", "admin.html"} {
+	for _, p := range []string{"index.html", "admin.html", "docs.html"} {
 		if page, ok := assets[p]; ok {
 			assets[p] = newAsset(p, versionAssetLinks(page.body, assets))
 		}
@@ -104,8 +104,8 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 	switch p {
 	case "":
 		p = "index.html"
-	case "admin":
-		p = "admin.html"
+	case "admin", "docs":
+		p += ".html"
 	}
 	a, ok := s.assets[p]
 	if !ok {

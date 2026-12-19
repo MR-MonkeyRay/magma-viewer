@@ -1,13 +1,16 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -312,6 +315,58 @@ func TestV1Latest(t *testing.T) {
 	}
 	if getV1(t, u+"?limit=0", http.StatusBadRequest, &fail); fail["code"] != "invalid_param" {
 		t.Errorf("limit=0: %v", fail)
+	}
+}
+
+// The samples on the docs page must keep the exact shape of real answers.
+func TestDocsPage(t *testing.T) {
+	assets, err := loadAssets(os.DirFS("../../web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{assets: assets}).Handler()
+	request := func(target string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+		return w
+	}
+	if r := request("/docs/?a=1"); r.Code != http.StatusPermanentRedirect || r.Header().Get("Location") != "/docs?a=1" {
+		t.Errorf("docs slash: %d %q", r.Code, r.Header().Get("Location"))
+	}
+	page := request("/docs")
+	body := page.Body.String()
+	if page.Code != http.StatusOK || !strings.HasPrefix(page.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("docs: %d %q", page.Code, page.Header().Get("Content-Type"))
+	}
+	for _, name := range []string{"app.css", "docs.css", "docs.js"} {
+		if !strings.Contains(body, name+"?v="+assets[name].tag) {
+			t.Errorf("docs page links %s without its hash", name)
+		}
+	}
+	for name, v := range map[string]any{"latest": &v1Images{}, "boards": &v1Boards{}, "board": &v1Board{}, "images": &v1Images{}} {
+		_, rest, found := strings.Cut(body, `<code data-sample="`+name+`">`)
+		sample, _, closed := strings.Cut(rest, "</code>")
+		if !found || !closed {
+			t.Errorf("no %s sample", name)
+			continue
+		}
+		sample = html.UnescapeString(sample)
+		dec := json.NewDecoder(strings.NewReader(sample))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(v); err != nil {
+			t.Errorf("%s sample: %v", name, err)
+			continue
+		}
+		var got bytes.Buffer
+		enc := json.NewEncoder(&got)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(v); err != nil {
+			t.Fatal(err)
+		}
+		if strings.TrimSpace(got.String()) != sample {
+			t.Errorf("%s sample is not what the API answers:\n%s\nwant\n%s", name, sample, got.String())
+		}
 	}
 }
 

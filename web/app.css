@@ -790,8 +790,8 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
 .linkish kbd { background: transparent; color: inherit; }
 a.linkish { text-decoration: none; }
 #replay-tour { white-space: nowrap; }
-/* Narrow screens keep the footer on one line: the replay button shows its icon only. */
-@media (max-width: 480px) { #replay-tour span { display: none; } }
+/* Narrow screens keep the footer on one line: the replay button shows its icon only, the API link its text. */
+@media (max-width: 560px) { #replay-tour span, #docs-link svg { display: none; } }
 /* Touch screens have no keyboard to explain; the project link and version stay. */
 @media (hover: none) { #show-keys { display: none; } }
 .has-selbar .foot { padding-bottom: 88px; }

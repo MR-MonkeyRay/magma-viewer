@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="zh-CN" data-title-key="docs.title">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7dfe7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#231b25" media="(prefers-color-scheme: dark)">
+<title>API 文档 · Magma 画板存档</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 5c3 7 9 10 15 15 9 7 12 17 9 26-3 9-12 14-24 14S11 55 8 46c-3-9 0-19 9-26 6-5 12-8 15-15z' fill='%23ff8fa8' stroke='%2365364f' stroke-width='4' stroke-linejoin='round'/%3E%3Cellipse cx='24' cy='38' rx='4' ry='5' fill='%233a1f2e'/%3E%3Cellipse cx='40' cy='38' rx='4' ry='5' fill='%233a1f2e'/%3E%3Cellipse cx='15' cy='46' rx='5' ry='3' fill='%23ff4f86' opacity='.6'/%3E%3Cellipse cx='49' cy='46' rx='5' ry='3' fill='%23ff4f86' opacity='.6'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/fredoka-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="docs.css">
+<script src="theme.js"></script>
+<script src="i18n.js"></script>
+</head>
+<body class="docs">
+<svg id="sprite" width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs><linearGradient id="mv-lava" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb3c7"/><stop offset=".55" stop-color="#ff8fa8"/><stop offset="1" stop-color="#ffab73"/></linearGradient></defs>
+<symbol id="i-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6 8.5 12l6 6"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v1.5M12 20v1.5M2.5 12H4M20 12h1.5M5.3 5.3l1.1 1.1M17.6 17.6l1.1 1.1M5.3 18.7l1.1-1.1M17.6 6.4l1.1-1.1"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 14.5A7.5 7.5 0 1 1 9.5 4.5a6 6 0 0 0 10 10z"/><path d="M17 3.5v3M15.5 5h3" stroke-width="2"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5.5 12.5 4.5 4.5 8.5-9.5"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="3"/><path d="M15.5 8.5V6A2.5 2.5 0 0 0 13 3.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></symbol>
+<symbol id="mascot" viewBox="0 0 64 64">
+    <path d="M32 5c3 7 9 10 15 15 9 7 12 17 9 26-3 9-12 14-24 14S11 55 8 46c-3-9 0-19 9-26 6-5 12-8 15-15z" fill="url(#mv-lava)" stroke="#65364f" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M17.5 30c1.5-3.5 4-6.5 8-8.5" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="3" stroke-linecap="round"/>
+    <g fill="#3a1f2e"><ellipse cx="24" cy="38" rx="3.2" ry="4"><animate attributeName="ry" values="4;4;.5;4" keyTimes="0;.92;.95;1" dur="4.2s" repeatCount="indefinite"/></ellipse><ellipse cx="40" cy="38" rx="3.2" ry="4"><animate attributeName="ry" values="4;4;.5;4" keyTimes="0;.92;.95;1" dur="4.2s" repeatCount="indefinite"/></ellipse><g fill="#fff"><circle cx="25.2" cy="36.4" r="1.2"/><circle cx="41.2" cy="36.4" r="1.2"/><animate attributeName="opacity" values="1;1;0;1" keyTimes="0;.92;.95;1" dur="4.2s" repeatCount="indefinite"/></g></g>
+    <ellipse cx="16.5" cy="44.5" rx="4" ry="2.4" fill="#ff4f86" opacity=".5"/><ellipse cx="47.5" cy="44.5" rx="4" ry="2.4" fill="#ff4f86" opacity=".5"/>
+    <path d="M28.5 44.5q1.75 2.2 3.5 0 1.75 2.2 3.5 0" fill="none" stroke="#3a1f2e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+</svg>
+<header class="bar" id="bar">
+  <div class="brand"><svg class="brand-mark mascot" aria-hidden="true"><use href="#mascot"/></svg><h1 class="brand-name" data-i18n="docs.heading">API 文档</h1></div>
+  <div class="bar-actions">
+    <a class="icon-btn" href="/" title="返回画廊" aria-label="返回画廊" data-i18n-title="admin.gallery" data-i18n-label="admin.gallery"><svg aria-hidden="true"><use href="#i-left"/></svg></a>
+    <button type="button" class="icon-btn" id="theme" title="切换明暗（T）" aria-label="切换明暗" data-i18n-title="theme.tip" data-i18n-label="theme.label"><svg aria-hidden="true"><use href="#i-moon"/></svg></button>
+    <button type="button" class="icon-btn lang-btn" id="lang" title="Switch to English (L)" aria-label="Switch to English" data-i18n="lang.switch" data-i18n-title="lang.switchTip" data-i18n-label="lang.switchLabel">EN</button>
+  </div>
+</header>
+<div class="docs-layout">
+<nav class="docs-nav" id="nav" aria-label="文档目录" data-i18n-label="docs.nav">
+  <a href="#start" data-i18n="docs.nav.start">快速开始</a>
+  <span data-i18n="docs.nav.endpoints">接口</span>
+  <a href="#latest" data-i18n="docs.nav.latest">最新图片</a>
+  <a href="#boards" data-i18n="docs.nav.boards">画板列表</a>
+  <a href="#board" data-i18n="docs.nav.board">画板信息</a>
+  <a href="#images" data-i18n="docs.nav.images">图片序列</a>
+  <a href="#image" data-i18n="docs.nav.image">图片字段</a>
+  <span data-i18n="docs.nav.examples">示例</span>
+  <a href="#addresses" data-i18n="docs.nav.addresses">只取图片地址</a>
+  <a href="#download" data-i18n="docs.nav.download">批量下载</a>
+  <a href="#video" data-i18n="docs.nav.video">生成视频和 GIF</a>
+  <span data-i18n="docs.nav.other">其他</span>
+  <a href="#errors" data-i18n="docs.nav.errors">错误代码</a>
+</nav>
+<main class="docs-main">
+<section id="start">
+<h2 data-i18n="docs.start.title">快速开始</h2>
+<p data-i18n="docs.start.intro">接口公开、只读，无需登录。返回 JSON，其中只包含图片地址，图片请自行下载。</p>
+<figure class="code">
+<figcaption><span data-i18n="docs.req">请求样例</span></figcaption>
+<pre><code>curl https://viewer.example.com/api/v1/latest</code></pre>
+</figure>
+<ul>
+<li data-i18n="docs.start.time">返回的时间均为 UTC，格式为 RFC 3339。</li>
+<li data-i18n="docs.start.hidden">隐藏的画板不会出现在列表中，但知道 ID 仍可查询。</li>
+<li data-i18n="docs.start.cors">请从脚本、机器人或服务端调用。其他网站的网页脚本无法读取本接口。</li>
+<li data-i18n="docs.start.sample">下面的请求可直接运行，响应为格式样例。</li>
+</ul>
+</section>
+
+<section id="latest">
+<h2 data-i18n="docs.latest.title">最新图片</h2>
+<p class="endpoint"><b>GET</b><code>/api/v1/latest</code></p>
+<p data-i18n="docs.latest.intro">无需画板 ID。返回最近有新图的公开画板，以及该画板最新的图片，图片从新到旧排列。</p>
+<div class="table"><table>
+<thead><tr><th scope="col" data-i18n="docs.col.param">参数</th><th scope="col" data-i18n="docs.col.default">默认值</th><th scope="col" data-i18n="docs.col.desc">说明</th></tr></thead>
+<tbody>
+<tr><td><code>limit</code></td><td><code>1</code></td><td data-i18n="docs.latest.limit">图片数量，1 到 1000。</td></tr>
+</tbody>
+</table></div>
+<figure class="code">
+<figcaption><span data-i18n="docs.req">请求样例</span></figcaption>
+<pre><code>curl "https://viewer.example.com/api/v1/latest?limit=1"</code></pre>
+</figure>
+<figure class="code">
+<figcaption><span data-i18n="docs.res">响应样例</span></figcaption>
+<pre><code data-sample="latest">{
+  "board": "b-0123456789abcdef",
+  "board_name": "Main board",
+  "total": 12842,
+  "items": [
+    {
+      "name": "20261218-150405_0123456789abcdef0123456789abcdef.jpg",
+      "time": "2026-12-18T07:04:05Z",
+      "width": 3840,
+      "height": 2160,
+      "bytes": 2481024,
+      "url": "https://viewer.example.com/img/20261218-150405_0123456789abcdef0123456789abcdef.jpg?board=b-0123456789abcdef",
+      "preview_url": "https://viewer.example.com/preview/20261218-150405_0123456789abcdef0123456789abcdef.jpg?board=b-0123456789abcdef",
+      "thumb_url": "https://viewer.example.com/thumb/20261218-150405_0123456789abcdef0123456789abcdef.jpg?board=b-0123456789abcdef"
+    }
+  ],
+  "next": "https://viewer.example.com/api/v1/boards/b-0123456789abcdef/images?after=20261218-150405_0123456789abcdef0123456789abcdef.jpg&amp;limit=1"
+}</code></pre>
+</figure>
+<div class="table"><table>
+<thead><tr><th scope="col" data-i18n="docs.col.field">字段</th><th scope="col" data-i18n="docs.col.type">类型</th><th scope="col" data-i18n="docs.col.desc">说明</th></tr></thead>
+<tbody>
+<tr><td><code>board</code></td><td><code>string</code></td><td data-i18n="docs.images.board">画板 ID。</td></tr>
+<tr><td><code>board_name</code></td><td><code>string</code></td><td data-i18n="docs.images.boardName">画板名称。</td></tr>
+<tr><td><code>total</code></td><td><code>integer</code></td><td data-i18n="docs.images.total">符合条件的图片总数，不受 limit 和 after 影响。</td></tr>
+<tr><td><code>items</code></td><td><code>array</code></td><td data-i18n="docs.images.items">本页图片，格式见图片字段。没有图片时为空数组。</td></tr>
+<tr><td><code>next</code></td><td><code>string | null</code></td><td data-i18n="docs.images.next">下一页的完整地址，直接请求即可。没有更多图片时为 null。</td></tr>
+</tbody>
+</table></div>
+</section>
+
+<section id="boards">
+<h2 data-i18n="docs.boards.title">画板列表</h2>
+<p class="endpoint"><b>GET</b><code>/api/v1/boards</code></p>
+<p data-i18n="docs.boards.intro">列出公开的画板，最近有新图的排在前面。没有参数。</p>
+<figure class="code">
+<figcaption><span data-i18n="docs.req">请求样例</span></figcaption>
+<pre><code>curl https://viewer.example.com/api/v1/boards</code></pre>
+</figure>
+<figure class="code">
+<figcaption><span data-i18n="docs.res">响应样例</span></figcaption>
+<pre><code data-sample="boards">{
+  "items": [
+    {
+      "id": "b-0123456789abcdef",
+      "name": "Main board",
+      "count": 12842,
+      "latest": {
+        "name": "20261218-150405_0123456789abcdef0123456789abcdef.jpg",
+        "time": "2026-12-18T07:04:05Z",
+        "width": 3840,
+        "height": 2160,
+        "bytes": 2481024,
+        "url": "https://viewer.example.com/img/20261218-150405_0123456789abcdef0123456789abcdef.jpg?board=b-0123456789abcdef",
+        "preview_url": "https://viewer.example.com/preview/20261218-150405_0123456789abcdef0123456789abcdef.jpg?board=b-0123456789abcdef",
+        "thumb_url": "https://viewer.example.com/thumb/20261218-150405_0123456789abcdef0123456789abcdef.jpg?board=b-0123456789abcdef"
+      }
+    }
+  ]
+}</code></pre>
+</figure>
+<div class="table"><table>
+<thead><tr><th scope="col" data-i18n="docs.col.field">字段</th><th scope="col" data-i18n="docs.col.type">类型</th><th scope="col" data-i18n="docs.col.desc">说明</th></tr></thead>
+<tbody>
+<tr><td><code>items</code></td><td><code>array</code></td><td data-i18n="docs.boards.items">画板数组，每一项的字段与画板信息相同。没有画板时为空数组。</td></tr>
+</tbody>
+</table></div>
+</section>
+
+<section id="board">
+<h2 data-i18n="docs.board.title">画板信息</h2>
+<p class="endpoint"><b>GET</b><code>/api/v1/boards/{id}</code></p>
+<p data-i18n="docs.board.intro">查询一个画板和它最新的一张图。</p>
+<figure class="code">
+<figcaption><span data-i18n="docs.req">请求样例</span></figcaption>
+<pre><code>curl https://viewer.example.com/api/v1/boards/b-0123456789abcdef</code></pre>
+</figure>
+<figure class="code">
+<figcaption><span data-i18n="docs.res">响应样例</span></figcaption>
+<pre><code data-sample="board">{
+  "id": "b-0123456789abcdef",
+  "name": "Main board",
+  "count": 12842,
+  "latest": {
+    "name": "20261218-150405_0123456789abcdef0123456789abcdef.jpg",
+    "time": "2026-12-18T07:04:05Z",
+    "width": 3840,
+    "height": 2160,
+    "bytes": 2481024,
+    "url": "https://viewer.example.com/img/20261218-150405_0123456789abcdef0123456789abcdef.jpg?board=b-0123456789abcdef",
+    "preview_url": "https://viewer.example.com/preview/20261218-150405_0123456789abcdef0123456789abcdef.jpg?board=b-0123456789abcdef",
+    "thumb_url": "https://viewer.example.com/thumb/20261218-150405_0123456789abcdef0123456789abcdef.jpg?board=b-0123456789abcdef"
+  }
+}</code></pre>
+</figure>
+<div class="table"><table>
+<thead><tr><th scope="col" data-i18n="docs.col.field">字段</th><th scope="col" data-i18n="docs.col.type">类型</th><th scope="col" data-i18n="docs.col.desc">说明</th></tr></thead>
+<tbody>
+<tr><td><code>id</code></td><td><code>string</code></td><td data-i18n="docs.board.id">画板 ID，用于拼接其他接口的地址。</td></tr>
+<tr><td><code>name</code></td><td><code>string</code></td><td data-i18n="docs.board.name">画板名称。</td></tr>
+<tr><td><code>count</code></td><td><code>integer</code></td><td data-i18n="docs.board.count">已保存的图片总数。</td></tr>
+<tr><td><code>latest</code></td><td><code>object | null</code></td><td data-i18n="docs.board.latest">最新一张图，格式见图片字段。还没有图片时为 null。</td></tr>
+</tbody>
+</table></div>
+</section>
+
+<section id="images">
+<h2 data-i18n="docs.images.title">图片序列</h2>
+<p class="endpoint"><b>GET</b><code>/api/v1/boards/{id}/images</code></p>
+<p data-i18n="docs.images.intro">按时间列出图片，可限定时间范围。所有参数都可省略，但不能留空或重复。</p>
+<div class="table"><table>
+<thead><tr><th scope="col" data-i18n="docs.col.param">参数</th><th scope="col" data-i18n="docs.col.default">默认值</th><th scope="col" data-i18n="docs.col.desc">说明</th></tr></thead>
+<tbody>
+<tr><td><code>from</code></td><td data-i18n="docs.param.none">不限</td><td data-i18n="docs.param.from">开始时间（包含）。可填日期 2026-12-18，或带时区的时间 2026-12-18T08:00:00Z。</td></tr>
+<tr><td><code>to</code></td><td data-i18n="docs.param.none">不限</td><td data-i18n="docs.param.to">结束时间。填日期时包含当天全天，填时间时不包含该时刻。</td></tr>
+<tr><td><code>tz</code></td><td><code>UTC</code></td><td data-i18n="docs.param.tz">日期所用的时区，例如 Asia/Shanghai。只影响 from 和 to 中的日期。</td></tr>
+<tr><td><code>order</code></td><td><code>desc</code></td><td data-i18n="docs.param.order">desc 从新到旧，asc 从旧到新。</td></tr>
+<tr><td><code>limit</code></td><td><code>100</code></td><td data-i18n="docs.param.limit">每页张数，1 到 1000。</td></tr>
+<tr><td><code>after</code></td><td data-i18n="docs.param.empty">无</td><td data-i18n="docs.param.after">图片的 name。按当前 order 排序，从这张图之后继续，不包含这张图。</td></tr>
+</tbody>
+</table></div>
+<figure class="code">
+<figcaption><span data-i18n="docs.req">请求样例</span></figcaption>
+<pre><code>curl "https://viewer.example.com/api/v1/boards/b-0123456789abcdef/images?from=2026-12-18&amp;to=2026-12-18&amp;tz=Asia/Shanghai&amp;limit=2"</code></pre>
+</figure>
+<figure class="code">
+<figcaption><span data-i18n="docs.res">响应样例</span></figcaption>
+<pre><code data-sample="images">{
+  "board": "b-0123456789abcdef",
+  "board_name": "Main board",
+  "total": 420,
+  "items": [
+    {
+      "name": "20261218-150405_0123456789abcdef0123456789abcdef.jpg",
+      "time": "2026-12-18T07:04:05Z",
+      "width": 3840,
+      "height": 2160,
+      "bytes": 2481024,
+      "url": "https://viewer.example.com/img/20261218-150405_0123456789abcdef0123456789abcdef.jpg?board=b-0123456789abcdef",
+      "preview_url": "https://viewer.example.com/preview/20261218-150405_0123456789abcdef0123456789abcdef.jpg?board=b-0123456789abcdef",
+      "thumb_url": "https://viewer.example.com/thumb/20261218-150405_0123456789abcdef0123456789abcdef.jpg?board=b-0123456789abcdef"
+    },
+    {
+      "name": "20261218-150102_fedcba9876543210fedcba9876543210.jpg",
+      "time": "2026-12-18T07:01:02Z",
+      "width": 3840,
+      "height": 2160,
+      "bytes": 2479310,
+      "url": "https://viewer.example.com/img/20261218-150102_fedcba9876543210fedcba9876543210.jpg?board=b-0123456789abcdef",
+      "preview_url": "https://viewer.example.com/preview/20261218-150102_fedcba9876543210fedcba9876543210.jpg?board=b-0123456789abcdef",
+      "thumb_url": "https://viewer.example.com/thumb/20261218-150102_fedcba9876543210fedcba9876543210.jpg?board=b-0123456789abcdef"
+    }
+  ],
+  "next": "https://viewer.example.com/api/v1/boards/b-0123456789abcdef/images?after=20261218-150102_fedcba9876543210fedcba9876543210.jpg&amp;from=2026-12-18&amp;limit=2&amp;to=2026-12-18&amp;tz=Asia%2FShanghai"
+}</code></pre>
+</figure>
+<div class="table"><table>
+<thead><tr><th scope="col" data-i18n="docs.col.field">字段</th><th scope="col" data-i18n="docs.col.type">类型</th><th scope="col" data-i18n="docs.col.desc">说明</th></tr></thead>
+<tbody>
+<tr><td><code>board</code></td><td><code>string</code></td><td data-i18n="docs.images.board">画板 ID。</td></tr>
+<tr><td><code>board_name</code></td><td><code>string</code></td><td data-i18n="docs.images.boardName">画板名称。</td></tr>
+<tr><td><code>total</code></td><td><code>integer</code></td><td data-i18n="docs.images.total">符合条件的图片总数，不受 limit 和 after 影响。</td></tr>
+<tr><td><code>items</code></td><td><code>array</code></td><td data-i18n="docs.images.items">本页图片，格式见图片字段。没有图片时为空数组。</td></tr>
+<tr><td><code>next</code></td><td><code>string | null</code></td><td data-i18n="docs.images.next">下一页的完整地址，直接请求即可。没有更多图片时为 null。</td></tr>
+</tbody>
+</table></div>
+<h3 data-i18n="docs.paging.title">翻页与获取新图</h3>
+<ul>
+<li data-i18n="docs.paging.next">翻页时反复请求 next，直到它为 null。途中存入新图也不会造成重复或遗漏。</li>
+<li data-i18n="docs.paging.poll">只取新图时，使用 order=asc，并把上次最后一张图的 name 填入 after。</li>
+<li data-i18n="docs.paging.manual">管理员手动补录旧图或修改图片文件后，之前取过的位置可能变化，请重新获取相应时间范围。</li>
+</ul>
+</section>
+
+<section id="image">
+<h2 data-i18n="docs.image.title">图片字段</h2>
+<p data-i18n="docs.image.intro">latest 和 items 中的每张图都使用以下字段。</p>
+<div class="table"><table>
+<thead><tr><th scope="col" data-i18n="docs.col.field">字段</th><th scope="col" data-i18n="docs.col.type">类型</th><th scope="col" data-i18n="docs.col.desc">说明</th></tr></thead>
+<tbody>
+<tr><td><code>name</code></td><td><code>string</code></td><td data-i18n="docs.image.name">文件名，在同一画板内唯一。</td></tr>
+<tr><td><code>time</code></td><td><code>string</code></td><td data-i18n="docs.image.time">保存时间（UTC）。</td></tr>
+<tr><td><code>width, height</code></td><td><code>integer</code></td><td data-i18n="docs.image.size">原图的像素尺寸。无法识别时没有这两个字段。</td></tr>
+<tr><td><code>bytes</code></td><td><code>integer</code></td><td data-i18n="docs.image.bytes">原图的文件大小，单位为字节。</td></tr>
+<tr><td><code>url</code></td><td><code>string</code></td><td data-i18n="docs.image.url">原图地址。</td></tr>
+<tr><td><code>preview_url</code></td><td><code>string</code></td><td data-i18n="docs.image.preview">预览图地址，长边不超过 1600 像素，适合聊天和视频。GIF 和较小的图片，预览图就是原图。</td></tr>
+<tr><td><code>thumb_url</code></td><td><code>string</code></td><td data-i18n="docs.image.thumb">缩略图地址，长边不超过 480 像素。</td></tr>
+</tbody>
+</table></div>
+<p data-i18n="docs.image.note">预览图和缩略图通常是 JPEG，即使地址中的文件名以 .png 结尾。请以响应的 Content-Type 为准。</p>
+</section>
+
+<section id="addresses">
+<h2 data-i18n="docs.addresses.title">只取图片地址</h2>
+<p data-i18n="docs.addresses.intro">每行输出一个预览图地址。每张图的地址各不相同，机器人直接发送时不会因缓存而显示旧图。需要安装 jq。</p>
+<figure class="code">
+<figcaption><span data-i18n="docs.req">请求样例</span></figcaption>
+<pre><code>curl -s "https://viewer.example.com/api/v1/latest?limit=2" | jq -r '.items[].preview_url'</code></pre>
+</figure>
+<figure class="code">
+<figcaption><span data-i18n="docs.res">响应样例</span></figcaption>
+<pre><code>https://viewer.example.com/preview/20261218-150405_0123456789abcdef0123456789abcdef.jpg?board=b-0123456789abcdef
+https://viewer.example.com/preview/20261218-150102_fedcba9876543210fedcba9876543210.jpg?board=b-0123456789abcdef</code></pre>
+</figure>
+</section>
+
+<section id="download">
+<h2 data-i18n="docs.download.title">批量下载</h2>
+<p data-i18n="docs.download.intro">从旧到新下载一天的预览图，统一成相同尺寸的 JPEG，按顺序编号存入 frames 文件夹。需要 Python 3、requests 和 Pillow。</p>
+<figure class="code">
+<figcaption><span>frames.py</span></figcaption>
+<pre><code>import io
+import pathlib
+import requests
+from PIL import Image, ImageOps
+
+API = "https://viewer.example.com/api/v1/boards/b-0123456789abcdef/images"
+STEP = 1
+SIZE = (1280, 720)
+
+session = requests.Session()
+
+def get(url, **kwargs):
+    resp = session.get(url, timeout=60, **kwargs)
+    resp.raise_for_status()
+    return resp
+
+page = get(API, params={
+    "order": "asc", "limit": 1000,
+    "from": "2026-12-18", "to": "2026-12-18", "tz": "Asia/Shanghai",
+}).json()
+images = page["items"]
+while page["next"]:
+    page = get(page["next"]).json()
+    images += page["items"]
+
+folder = pathlib.Path("frames")
+folder.mkdir(exist_ok=True)
+for n, image in enumerate(images[::STEP]):
+    picture = Image.open(io.BytesIO(get(image["preview_url"]).content))
+    frame = ImageOps.pad(picture.convert("RGB"), SIZE, color="white")
+    frame.save(folder / f"{n:05d}.jpg", quality=92)</code></pre>
+</figure>
+<ul>
+<li data-i18n="docs.download.step">STEP 为 5 表示每 5 张取 1 张，未选中的图片不会下载。</li>
+<li data-i18n="docs.download.size">SIZE 是输出的宽和高，比例不同的图片会补白边。</li>
+</ul>
+</section>
+
+<section id="video">
+<h2 data-i18n="docs.video.title">生成视频和 GIF</h2>
+<p data-i18n="docs.video.intro">先运行批量下载的脚本，再用 ffmpeg 合成。framerate 是每秒显示的图片数。</p>
+<figure class="code">
+<figcaption><span>MP4</span></figcaption>
+<pre><code>ffmpeg -framerate 10 -i frames/%05d.jpg -vf "scale=out_range=tv,format=yuv420p" video.mp4</code></pre>
+</figure>
+<figure class="code">
+<figcaption><span>GIF</span></figcaption>
+<pre><code>ffmpeg -i video.mp4 -vf "fps=10,scale=480:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" video.gif</code></pre>
+</figure>
+</section>
+
+<section id="errors">
+<h2 data-i18n="docs.errors.title">错误代码</h2>
+<p data-i18n="docs.errors.intro">出错时返回对应的 HTTP 状态码和下面的 JSON。程序请根据 code 判断，error 是中文说明，文字可能调整。</p>
+<figure class="code">
+<figcaption><span data-i18n="docs.res">响应样例</span></figcaption>
+<pre><code data-sample="error">{
+  "code": "invalid_param",
+  "error": "参数无效: limit"
+}</code></pre>
+</figure>
+<div class="table"><table>
+<thead><tr><th scope="col" data-i18n="docs.col.status">状态码</th><th scope="col" data-i18n="docs.col.code">code</th><th scope="col" data-i18n="docs.col.desc">说明</th></tr></thead>
+<tbody>
+<tr><td><code>400</code></td><td><code>invalid_param</code></td><td data-i18n="docs.err.param">参数格式或范围不正确，或留空、重复，也可能是查询字符串转义错误。具体原因见 error。</td></tr>
+<tr><td><code>400</code></td><td><code>bad_request</code></td><td data-i18n="docs.err.request">请求的域名为空或过长。</td></tr>
+<tr><td><code>404</code></td><td><code>board_not_found</code></td><td data-i18n="docs.err.board">画板不存在、已归档，或调用 /latest 时没有公开画板。</td></tr>
+<tr><td><code>404</code></td><td><code>image_not_found</code></td><td data-i18n="docs.err.image">after 指定的图片不存在。</td></tr>
+<tr><td><code>404</code></td><td><code>not_found</code></td><td data-i18n="docs.err.path">接口地址不正确。</td></tr>
+</tbody>
+</table></div>
+</section>
+</main>
+</div>
+<p class="sr-only" id="status" role="status" aria-live="polite"></p>
+<script src="docs.js"></script>
+</body>
+</html>
