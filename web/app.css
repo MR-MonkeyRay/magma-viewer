@@ -384,6 +384,8 @@ svg.mascot { overflow: visible; }
 #theme:hover svg { transform: rotate(-30deg); }
 
 main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16px var(--pad) 48px; }
+/* Clip horizontal slide transitions on the gallery page without breaking sticky bars and day headers. */
+#main { overflow-x: clip; }
 /* The newest unread notice, until it is read or dismissed. */
 .notice-banner {
   display: flex; align-items: center; gap: 10px; margin-bottom: 14px; padding: 6px 6px 6px 14px;
@@ -559,6 +561,7 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
   content: ""; display: block; height: 12px; margin-bottom: 12px; background: var(--line);
   -webkit-mask: var(--wave) 0 0 / 24px 12px repeat-x; mask: var(--wave) 0 0 / 24px 12px repeat-x;
 }
+.history { position: relative; }
 .history-bar {
   position: sticky; top: calc(var(--bar-h) - var(--hist-shift)); z-index: 6;
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 24px;
@@ -589,8 +592,22 @@ main { flex: 1; width: 100%; max-width: var(--maxw); margin: 0 auto; padding: 16
 .load-error p { margin: 0; color: var(--graphite); }
 
 /* ---------- gallery ---------- */
-.gallery { transition: opacity .25s; }
+.gallery { position: relative; transition: opacity .25s, transform .25s var(--ease-out); }
 .gallery.stale { opacity: .45; pointer-events: none; }
+.gallery.stale-left { transform: translateX(-36px); }
+.gallery.stale-right { transform: translateX(36px); }
+/* Layers for card FLIP (kept below sticky day headers at z-index 5) and outgoing page slides. */
+.gallery-flip { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+.tile-fly {
+  position: absolute; overflow: hidden; border-radius: var(--r-xs);
+  background: var(--placeholder); box-shadow: var(--shadow);
+  transform-origin: 0 0; will-change: transform;
+}
+.view-list .tile-fly { border-radius: 12px; }
+.tile-fly img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.tile-open.flip-hide { opacity: 0; }
+.gallery-exit { position: absolute; left: 0; right: 0; pointer-events: none; will-change: transform, opacity; }
+.gallery-exit > * { position: absolute; margin: 0; }
 .group-title {
   position: sticky; top: calc(var(--bar-h) + var(--hist-h) - var(--hist-shift)); z-index: 5;
   display: flex; align-items: center; gap: 8px;
@@ -1433,6 +1450,7 @@ a.linkish { text-decoration: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
+  .gallery.stale-left, .gallery.stale-right { transform: none; }
 }
 
 /* Until the page is relabelled in the viewer's language (see i18n.js). */

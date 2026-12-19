@@ -165,6 +165,8 @@
     return fallback;
   }
 
+  const boardOrder = () => boards.items.slice().sort((a, b) => Number(b.id === boards.suggested) - Number(a.id === boards.suggested));
+
   function renderBoard() {
     const board = boards.items.find((b) => b.id === state.board);
     el.boardSwitch.hidden = boards.items.length < 2;
@@ -180,7 +182,7 @@
     else { all.removeAttribute('href'); all.setAttribute('aria-disabled', 'true'); }
     // Refreshing an open list should keep the keyboard on the same board.
     const focused = el.boardMenu.contains(document.activeElement) ? document.activeElement.dataset.board : '';
-    const items = boards.items.slice().sort((a, b) => Number(b.id === boards.suggested) - Number(a.id === boards.suggested));
+    const items = boardOrder();
     el.boardMenu.innerHTML = items.map((b) => {
       const current = b.id === state.board;
       const badge = (key) => `<em class="board-badge">${esc(t(key))}</em>`;
@@ -254,6 +256,8 @@
 
   function switchBoard(id, push = false) {
     if (push && id === state.board) { closeMenu(true); return; }
+    const order = state.board && id && state.board !== id ? boardOrder().map((b) => b.id) : [];
+    const nextSlide = order.length ? (Math.sign(order.indexOf(id) - order.indexOf(state.board)) || 1) : 0;
     if (push) {
       const url = new URL(boardURL(location.pathname + location.search, id), location.origin);
       history.pushState(null, '', url.pathname + url.search); // a new board starts on page one
@@ -268,6 +272,8 @@
     expectPop = false;
     loadSeq++;
     if (loadCtl) loadCtl.abort();
+    stopMoves();
+    slideDir = nextSlide;
     aim = null;
     tilesRun++;
     nearTiles.disconnect();
@@ -323,10 +329,171 @@
   }
 
   // ---------- motion helpers ----------
+  const EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
+  const EASE_OUT = 'cubic-bezier(0, 0, 0.2, 1)';
+  const move = { seq: 0, layer: null, anims: [] };
+
   function replay(node, cls) {
     node.classList.remove(cls);
     void node.offsetWidth;
     node.classList.add(cls);
+  }
+
+  const galleryView = () => (el.gallery.matches('.skeleton') || el.gallery.querySelector('.load-error') ? ''
+    : el.gallery.classList.contains('view-list') ? 'list' : el.gallery.classList.contains('view-grid') ? 'grid' : '');
+  const inView = (r, pad = Math.max(240, innerHeight * 0.5)) => r.width > 0 && r.height > 0 && r.bottom > -pad && r.top < innerHeight + pad;
+  const imgSrc = (img) => (img && img.complete && img.naturalWidth ? (img.currentSrc || img.getAttribute('src') || '') : '');
+  const animFrom = (node, from, opts) => node.animate(
+    [from, { ...(from.opacity !== undefined && { opacity: 1 }), ...(from.transform !== undefined && { transform: 'none' }) }],
+    { easing: EASE, ...opts }
+  );
+  const placeBox = (node, rect, origin) => Object.assign(node.style, {
+    left: `${rect.left - origin.left}px`, top: `${rect.top - origin.top}px`, width: `${rect.width}px`, height: `${rect.height}px`,
+  });
+
+  function makeLayer(cls) {
+    const node = Object.assign(document.createElement('div'), { className: cls, inert: true });
+    node.setAttribute('aria-hidden', 'true');
+    return node;
+  }
+
+  function stopMoves() {
+    move.seq++;
+    for (const a of move.anims) a.cancel();
+    move.anims = [];
+    if (move.layer) { move.layer.remove(); move.layer = null; }
+    el.gallery.querySelectorAll('.tile-open.flip-hide').forEach((n) => n.classList.remove('flip-hide'));
+  }
+
+  function trackMoves(anims, layer = null) {
+    if (!anims.length) return;
+    const seq = ++move.seq;
+    move.layer = layer;
+    move.anims = anims;
+    Promise.allSettled(anims.map((a) => a.finished)).then(() => { if (seq === move.seq) stopMoves(); });
+  }
+
+  function picBox(tile, view) {
+    const open = tile.querySelector('.tile-open');
+    const img = open.querySelector('img');
+    // Selected grid tiles shrink their image to 0.9 inside .tile-open; measure the visible picture.
+    const r = view === 'grid' && tile.classList.contains('selected') ? img.getBoundingClientRect() : null;
+    return { open, img, rect: r && r.width > 1 ? r : open.getBoundingClientRect() };
+  }
+
+  function captureFlip() {
+    const oldView = galleryView();
+    if (!oldView) return null;
+    const viewChanged = oldView !== state.view;
+    const rects = new Map();
+    // Read mid-flight picture boxes first so rapid view toggles reverse from their visual position.
+    if (viewChanged && move.layer?.classList.contains('gallery-flip')) {
+      for (const fly of move.layer.querySelectorAll('.tile-fly[data-name]')) {
+        const rect = fly.getBoundingClientRect();
+        if (inView(rect)) rects.set(fly.dataset.name, { rect, src: fly.querySelector('img')?.getAttribute('src') || '' });
+      }
+    }
+    for (const tile of el.gallery.querySelectorAll('.tile[data-name]')) {
+      const name = tile.dataset.name;
+      if (rects.has(name)) continue;
+      const r = tile.getBoundingClientRect();
+      if (!inView(r)) continue;
+      if (!viewChanged) { rects.set(name, r); continue; }
+      const pic = picBox(tile, oldView);
+      if (pic.rect.width > 0) rects.set(name, { rect: pic.rect, src: imgSrc(pic.img) });
+    }
+    return rects.size ? { viewChanged, rects } : null;
+  }
+
+  function playFlip({ viewChanged, rects }) {
+    const galleryRect = viewChanged ? el.gallery.getBoundingClientRect() : null;
+    const moves = [];
+    const enters = [];
+    for (const tile of el.gallery.querySelectorAll('.tile[data-name]')) {
+      const r = tile.getBoundingClientRect();
+      if (!inView(r)) continue;
+      const old = rects.get(tile.dataset.name);
+      if (!old) {
+        if (r.bottom > 0 && r.top < innerHeight + 160) enters.push(tile);
+      } else if (viewChanged) {
+        const pic = picBox(tile, state.view);
+        if (pic.rect.width > 0) moves.push({ tile, open: pic.open, from: old.rect, to: pic.rect, src: old.src || imgSrc(pic.img) });
+      } else if (Math.abs(old.left - r.left) >= 0.5 || Math.abs(old.top - r.top) >= 0.5) {
+        moves.push({ tile, dx: old.left - r.left, dy: old.top - r.top });
+      }
+    }
+
+    const anims = [];
+    let layer = null;
+    if (viewChanged && moves.length) {
+      // Grid and list aspect ratios differ sharply; fly only the pictures so text never scales.
+      layer = makeLayer('gallery-flip');
+      const toList = state.view === 'list';
+      for (const m of moves) {
+        const { from, to } = m;
+        const fly = Object.assign(document.createElement('div'), { className: 'tile-fly' });
+        fly.dataset.name = m.tile.dataset.name;
+        placeBox(fly, to, galleryRect);
+        if (m.src) fly.appendChild(Object.assign(document.createElement('img'), { src: m.src, alt: '' }));
+        layer.appendChild(fly);
+        m.open.classList.add('flip-hide');
+        anims.push(animFrom(fly, { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` }, { duration: 340 }));
+        anims.push(animFrom(m.tile, toList ? { opacity: 0, transform: 'translateX(-10px)' } : { opacity: 0 },
+          { duration: toList ? 260 : 180, delay: toList ? 60 : 160, easing: toList ? EASE : EASE_OUT, fill: 'backwards' }));
+      }
+      el.gallery.appendChild(layer);
+    } else {
+      for (const m of moves) anims.push(animFrom(m.tile, { transform: `translate(${m.dx}px, ${m.dy}px)` }, { duration: 360 }));
+    }
+    for (const [k, tile] of enters.entries()) {
+      anims.push(animFrom(tile, { opacity: 0, transform: 'translateY(12px) scale(0.97)' }, { duration: 280, delay: Math.min(k, 5) * 12, fill: 'backwards' }));
+    }
+    trackMoves(anims, layer);
+  }
+
+  // Snapshot visible tiles/headers so old content slides out while new content enters immediately.
+  function captureSlideExit() {
+    const oldView = galleryView();
+    if (!oldView) return null;
+    const galleryRect = el.gallery.getBoundingClientRect();
+    const { opacity, transform } = getComputedStyle(el.gallery);
+    const op = parseFloat(opacity);
+    const startX = transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m41 : 0;
+    const exit = makeLayer(`gallery-exit view-${oldView}${el.gallery.classList.contains('selecting') ? ' selecting' : ''}`);
+    exit.style.setProperty('--tile-ratio', el.gallery.style.getPropertyValue('--tile-ratio'));
+    for (const node of el.gallery.querySelectorAll('.group-title, .tile')) {
+      const r = node.getBoundingClientRect();
+      if (!inView(r, 120)) continue;
+      const clone = node.cloneNode(true);
+      clone.classList.remove('landed', 'is-new', 'hearted');
+      placeBox(clone, r, galleryRect);
+      exit.appendChild(clone);
+    }
+    return exit.children.length ? { exit, startOpacity: Number.isFinite(op) ? op : 1, startX } : null;
+  }
+
+  function playSlide(exitSnap, dir, nowFresh) {
+    const anims = [];
+    let layer = null;
+    if (exitSnap) {
+      layer = exitSnap.exit;
+      layer.style.top = `${el.gallery.offsetTop}px`;
+      el.history.insertBefore(layer, el.gallery);
+      anims.push(layer.animate(
+        [{ opacity: exitSnap.startOpacity, transform: `translateX(${exitSnap.startX}px)` }, { opacity: 0, transform: `translateX(${-dir * 96}px)` }],
+        { duration: 240, easing: EASE_OUT, fill: 'forwards' }
+      ));
+    }
+    const slideIn = (node, dist, delay = 0) => {
+      // End CSS fade-up early so it does not keep running after a directional WAAPI slide.
+      node.getAnimations().forEach((a) => { if (a.animationName === 'fade-up') a.finish(); });
+      anims.push(animFrom(node, { opacity: 0, transform: `translateX(${dir * dist}px)` },
+        { duration: 340, delay, fill: delay ? 'backwards' : 'none' }));
+    };
+    if (nowFresh && !el.now.hidden) slideIn(el.now, 72);
+    if (state.items.length) slideIn(el.gallery, 96, !exitSnap && nowFresh && !el.now.hidden ? 30 : 0);
+    else if (!el.empty.hidden) slideIn(el.empty, 64);
+    trackMoves(anims, layer);
   }
 
   // Runs fn once node's own animation ends, with a timeout in case it never starts.
@@ -638,7 +805,7 @@
   // around names a picture whose page to show instead; guard, when given, must still hold when the
   // answer arrives or nothing is shown.
   // date (YYYY-MM-DD in the viewer's zone) does the same for the first picture of a day.
-  async function load({ scroll = false, silent = false, around = '', date = '', guard = null, to = {} } = {}) {
+  async function load({ scroll = false, silent = false, flip = false, around = '', date = '', guard = null, to = {} } = {}) {
     if (!state.board) { renderNoBoards(); return false; }
     const seq = ++loadSeq;
     if (loadCtl) loadCtl.abort();
@@ -650,7 +817,11 @@
       aim = want;
       foreground++;
       if (!state.items.length) renderSkeleton();
-      else el.gallery.classList.add('stale');
+      else {
+        el.gallery.classList.add('stale');
+        el.gallery.classList.toggle('stale-left', slideDir > 0 && !reduced());
+        el.gallery.classList.toggle('stale-right', slideDir < 0 && !reduced());
+      }
       busy(true);
     }
     const before = silent ? new Set(state.items.map((it) => it.name)) : null;
@@ -688,7 +859,7 @@
         if (i >= 0) { state.lbIndex = i; updateLightboxMeta(); renderCmp(); } // its older neighbour may have changed
         else { state.lbIndex = Math.max(0, Math.min(state.lbIndex, state.items.length - 1)); lost = true; }
       }
-      render({ animate: !silent, slide: silent ? 0 : slideDir });
+      render({ animate: !silent, flip: silent || flip, slide: silent ? 0 : slideDir });
       if (before && before.size) markNew(before);
       if (scroll) scrollToTop();
       // The picture left this page: step() opens the right one itself; otherwise show the nearest one.
@@ -706,7 +877,7 @@
       if (seq === loadSeq) {
         aim = null;
         slideDir = 0;
-        el.gallery.classList.remove('stale');
+        el.gallery.classList.remove('stale', 'stale-left', 'stale-right');
         renderControls(); // the size menu shows what was picked, loaded or not
       }
       schedulePoll();
@@ -714,11 +885,11 @@
   }
 
   let slideDir = 0; // pages slide in from the side they were reached from
-  function go(page, to = {}) {
+  function go(page, to = {}, { flip = false } = {}) {
     leaveRoute();
-    slideDir = Math.sign(page - state.page);
+    slideDir = flip ? 0 : Math.sign(page - state.page);
     state.lastIndex = null;
-    return load({ scroll: true, to: { page, turn: true, hash: 'push', ...to } });
+    return load({ scroll: true, flip: flip || slideDir === 0, to: { page, turn: true, hash: 'push', ...to } });
   }
 
   // Every change of route bumps this, so a day or picture still being looked up is dropped once the viewer moved on.
@@ -734,6 +905,7 @@
   // Shows the page holding a day, scrolled to its first picture.
   async function goDate(key, push = true) {
     leaveRoute();
+    if (state.items.length) slideDir = 0; // keep switchBoard's slide direction when landing on a board's #date=
     const seq = routeSeq;
     state.lastIndex = null;
     const ok = await load({ date: key, guard: () => seq === routeSeq, to: { hash: push ? 'push' : 'write' } });
@@ -792,6 +964,7 @@
 
   // ---------- rendering ----------
   function renderSkeleton() {
+    stopMoves();
     el.gallery.className = `gallery view-${state.view} skeleton`;
     const n = Math.min(state.size, 12);
     el.gallery.innerHTML = `<div class="tiles">${'<figure class="tile"><div class="tile-open"></div></figure>'.repeat(n)}</div>`;
@@ -799,6 +972,7 @@
   }
 
   function renderError(e) {
+    stopMoves();
     el.gallery.className = 'gallery';
     el.gallery.innerHTML = `<div class="load-error"><svg class="mascot" aria-hidden="true"><use href="#mascot-oops"/></svg>
       <p>${esc(t('load.failed', { msg: e.message }))}</p>
@@ -846,7 +1020,7 @@
     const name = esc(it.name);
     const list = state.view === 'list';
     const thumb = boardURL(`/thumb/${enc(it.name)}`);
-    return `<figure class="tile${sel ? ' selected' : ''}" data-i="${i}" style="--d:${i}">
+    return `<figure class="tile${sel ? ' selected' : ''}" data-i="${i}" data-name="${name}" style="--d:${i}">
       <button type="button" class="tile-check" aria-label="${esc(t('tile.selectAt', { time: fmtFull(d) }))}" aria-pressed="${sel}"><svg><use href="#i-check"/></svg></button>
       <button type="button" class="tile-open" aria-label="${esc(t('tile.view', { time: fmtFull(d) }))}" title="${esc(fmtFull(d))}"><img decoding="async" ${thumbsSeen.has(thumb) ? 'src' : 'data-src'}="${esc(thumb)}"${it.w ? ` width="${it.w}" height="${it.h}"` : ''} alt=""></button>
       <figcaption class="tile-cap">
@@ -1496,14 +1670,21 @@
     });
   }
 
-  // slide is the direction a new page arrives from; view and grouping changes animate in place.
-  function render({ animate = false, slide = 0 } = {}) {
+  // slide is the direction a new page or board arrives from; flip moves surviving cards across layout changes.
+  function render({ animate = false, slide = 0, flip = false } = {}) {
+    const canMove = !reduced() && state.lbIndex < 0;
+    const useSlide = canMove && !!slide;
+    const exitSnap = useSlide ? captureSlideExit() : null;
+    const flipSnap = canMove && !useSlide && flip ? captureFlip() : null;
+    stopMoves();
+    // Also true after renderSkeleton() unhid #now with .pending during a board switch.
+    const nowFresh = el.now.hidden || el.now.classList.contains('pending');
     el.gallery.style.setProperty('--sx', `${slide * 28}px`);
     renderTask();
     renderNow();
     renderSummary();
-
-    el.gallery.className = `gallery view-${state.view}${selecting() ? ' selecting' : ''}${animate ? ' animate' : ''}`;
+    // Avoid stacking CSS .animate tile-in on top of FLIP or directional slide transitions.
+    el.gallery.className = `gallery view-${state.view}${selecting() ? ' selecting' : ''}${animate && !useSlide && !flipSnap ? ' animate' : ''}`;
     // Grid tiles follow the page's typical aspect ratio (magma canvases are 16:9).
     const ratios = state.items.filter((it) => it.w).map((it) => it.w / it.h).sort((x, y) => x - y);
     const ratio = ratios.length ? ratios[ratios.length >> 1] : 1;
@@ -1536,6 +1717,9 @@
     renderPager();
     renderControls();
     renderSelection();
+
+    if (useSlide) playSlide(exitSnap, slide, nowFresh);
+    else if (flipSnap) playFlip(flipSnap);
   }
 
   function markNew(before) {
@@ -1607,17 +1791,17 @@
     if (state.view === v) return;
     state.view = v;
     store.set('view', v);
-    render({ animate: true });
+    render({ animate: true, flip: true });
   }
 
   async function toggleSort() {
-    if (await go(1, { sort: (aim || state).sort === 'desc' ? 'asc' : 'desc' })) toast(t(state.sort === 'desc' ? 'sort.desc' : 'sort.asc'));
+    if (await go(1, { sort: (aim || state).sort === 'desc' ? 'asc' : 'desc' }, { flip: true })) toast(t(state.sort === 'desc' ? 'sort.desc' : 'sort.asc'));
   }
 
   function toggleGroup() {
     state.group = !state.group;
     store.set('group', state.group ? '1' : '0');
-    render({ animate: true });
+    render({ animate: true, flip: true });
   }
 
   function toggleTheme() {
@@ -2116,6 +2300,7 @@
     const img = el.lbImg;
     ++lbSeq;
     if (opening) {
+      stopMoves(); // settle in-flight gallery transitions before measuring the launch tile rect
       // Reopened before the closing flip ended: its forwards fill would pin the image to the old tile.
       stopMoving();
       el.lb.classList.remove('flipping');
@@ -3689,10 +3874,16 @@
     const link = readHash();
     if (link.img) { if (state.lbIndex < 0) openLinked(link.img, { restore: true }); }
     else if (link.date) goDate(link.date, false);
-    else load({ scroll: true, to: { page: link.page, turn: true, hash: 'write' } });
+    else {
+      slideDir = state.items.length ? Math.sign(link.page - state.page) : 0;
+      load({ scroll: true, to: { page: link.page, turn: true, hash: 'write' } });
+    }
   });
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderTheme);
-  motion.addEventListener('change', stillMascots);
+  motion.addEventListener('change', () => {
+    stillMascots();
+    if (reduced()) stopMoves();
+  });
 
   i18n.apply();
   stillMascots();
