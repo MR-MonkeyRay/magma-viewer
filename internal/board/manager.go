@@ -70,6 +70,9 @@ type Summary struct {
 	State    string    `json:"state"`
 	Schedule string    `json:"effective_schedule"`
 	NextRun  time.Time `json:"next_run,omitzero"`
+	Failures int       `json:"failures,omitempty"`
+	Code     string    `json:"code,omitempty"`
+	RetryAt  time.Time `json:"retry_at,omitzero"`
 }
 
 // Manager owns active boards and their scheduled and background work.
@@ -326,8 +329,12 @@ func (m *Manager) Resolve(id string) (*Runtime, Board, error) {
 }
 
 func (m *Manager) summary(rt *Runtime, b Board) Summary {
+	status := rt.Fetcher.Status()
 	s := Summary{Board: b, Count: rt.Store.Count(), Bytes: rt.Store.Bytes(),
-		Paused: rt.Fetcher.Status().Paused, Schedule: m.effective(b), NextRun: m.NextRun(b.ID)}
+		Paused: status.Paused, Schedule: m.effective(b), NextRun: m.NextRun(b.ID)}
+	if status.Failures > 0 {
+		s.Failures, s.Code, s.RetryAt = status.Failures, status.Code, status.RetryAt
+	}
 	s.MagmaID, s.Format = parseMagmaURL(b.URL)
 	if latest, ok := rt.Store.Latest(); ok {
 		s.Latest = latest.Time
@@ -655,8 +662,14 @@ func (m *Manager) runMaintenance(b Board) {
 	case Archiving:
 		err = m.archive(b, rt)
 	case Archived:
+		dir := BoardDir(m.o.Root, b.ID)
+		m.progress(b.ID, "verifying", 0, 0)
+		if err = verifyArchivedBoard(m.ctx, m.o.Root, b.ID, m.Archives()); err != nil {
+			err = fmt.Errorf("画板「%s」(%s) 归档校验失败，已保留原图：%w", b.Name, b.ID, err)
+			break
+		}
 		m.progress(b.ID, "removing", 0, 0)
-		err = removeBoardDir(m.ctx, BoardDir(m.o.Root, b.ID))
+		err = removeBoardDir(m.ctx, dir)
 	case Deleting:
 		err = m.deleteBoard(b.ID)
 	}

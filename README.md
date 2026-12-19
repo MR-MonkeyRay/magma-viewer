@@ -42,9 +42,11 @@ docker compose -f deploy/compose/docker-compose.yml up -d
 ```
 
 1. 打开 `http://localhost:8080/admin`，使用管理员账号登录。
-2. 添加画板，填写画板 ID（画板链接 `https://magma.com/d/` 后面的部分），并选择图片格式（默认 JPG）。
-3. 保存 Cookie。
-4. 打开 `http://localhost:8080` 浏览图片。
+2. 点击「新建画板」，填写名称和画板 ID（画板链接 `https://magma.com/d/` 后面的部分），选择图片格式（默认 JPG）后点击「创建画板」。新画板默认暂停。
+3. 保存 Cookie：在画板页点击「去设置 Cookie」保存共享 Cookie，或在画板「设置」中选择「画板单独设置」保存。
+4. 回到该画板页面，点击「先抓一张试试」（或「立即抓取」），确认第一张图片已保存。
+5. 点击「开启自动抓取」，或打开「按计划自动抓取」开关。
+6. 打开 `http://localhost:8080` 浏览图片。
 
 ### 访问范围
 
@@ -73,9 +75,8 @@ curl "http://localhost:8080/api/v1/latest?limit=5"
 
 - 配置样例：[deploy/compose/config.example.yaml](./deploy/compose/config.example.yaml)。`schedule` 控制默认抓取频率，也可在管理后台为画板单独设置。
 - 从旧版单画板升级时，若旧 `config.yaml` 仍含 `magma.url` / `magma.cookie`，新版首次启动会自动迁移：地址成为「默认画板」的地址，Cookie 成为共享 Cookie。迁移后这两项不再使用，可从 `config.yaml` 中删除。
-- 数据保存在 `deploy/compose/images/`。备份时保留整个目录，包括其中的状态和归档数据；配置文件也应单独安全备份。
 - 镜像默认使用 `latest`；可在 `deploy/compose/.env` 中设置 `MAGMA_VIEWER_TAG` 固定版本。
-- Linux systemd 部署见下方「Linux systemd 部署」；反向代理配置说明见 [deploy/nginx/README.md](./deploy/nginx/README.md)。
+- Linux systemd 部署见下方「Linux systemd 部署」；备份与恢复见下方「备份与恢复」；反向代理配置说明见 [deploy/nginx/README.md](./deploy/nginx/README.md)。
 - 部署到公网时，应配置 HTTPS 反向代理并根据实际网络设置 `trusted_proxies`；妥善保护管理员密码和 Cookie。
 
 ### Linux systemd 部署
@@ -91,7 +92,56 @@ sudo bash install.sh
 
 - 配置文件：`/etc/magma-viewer/config.yaml`。首次安装时会随机生成管理员密码和 session secret。
 - 数据目录：`/var/lib/magma-viewer/images`。
-- 安装后，按快速开始的步骤在 `/admin` 中添加画板并保存 Cookie。
+- 安装后，按快速开始的步骤在 `/admin` 中新建画板、保存 Cookie、测试抓取并开启自动抓取。
+
+### 备份与恢复
+
+- 备份整个数据目录（含隐藏目录）和配置文件；各画板下的 `.thumbs/` 和 `.state/tmp/` 会自动重建，可排除。
+- 备份前停止服务，或使用文件系统快照，避免 `.state/boards.json` 与图片、归档包不一致。
+- `config.yaml` 以及 `.state/cookie.json`、`boards/<画板ID>/.state/board-cookie.json` 含密码或 Cookie，备份文件应仅属主可读（`0600`）并妥善保管。
+- 恢复时先停止服务；若目标数据目录已有旧数据，先重命名移走，再将同一份备份中的 `.state/`、`boards/`、`archives/` 和配置文件一起放回。启动后在 `/admin` 中核对各画板图片数量。
+
+Docker Compose（在仓库根目录执行），备份：
+
+```bash
+BACKUP="$HOME/magma-viewer-backup-$(date +%Y%m%d-%H%M%S).tar.gz" &&
+docker compose -f deploy/compose/docker-compose.yml stop &&
+(umask 077 && sudo tar --exclude='.thumbs' --exclude='.state/tmp' \
+  -czf - -C deploy/compose config.yaml images > "$BACKUP"); rc=$?
+docker compose -f deploy/compose/docker-compose.yml start && [ "$rc" -eq 0 ]
+```
+
+Docker Compose 恢复（将 `BACKUP` 改为实际备份文件）：
+
+```bash
+BACKUP=/path/to/magma-viewer-backup.tar.gz &&
+docker compose -f deploy/compose/docker-compose.yml stop &&
+sudo tar -xzpf "$BACKUP" -C deploy/compose &&
+docker compose -f deploy/compose/docker-compose.yml up -d
+```
+
+Linux systemd（新机器先执行 `sudo bash install.sh --no-start`，恢复后改用 `systemctl enable --now` 启动），备份：
+
+```bash
+BACKUP="$HOME/magma-viewer-backup-$(date +%Y%m%d-%H%M%S).tar.gz" &&
+sudo systemctl stop magma-viewer.service &&
+(umask 077 && sudo tar --exclude='.thumbs' --exclude='.state/tmp' \
+  -czf - -C / etc/magma-viewer/config.yaml var/lib/magma-viewer/images > "$BACKUP"); rc=$?
+sudo systemctl start magma-viewer.service && [ "$rc" -eq 0 ]
+```
+
+Linux systemd 恢复（将 `BACKUP` 改为实际备份文件）：
+
+```bash
+BACKUP=/path/to/magma-viewer-backup.tar.gz &&
+sudo systemctl stop magma-viewer.service &&
+sudo tar -xzpf "$BACKUP" -C / &&
+sudo chown root:magma-viewer /etc/magma-viewer/config.yaml &&
+sudo chmod 0640 /etc/magma-viewer/config.yaml &&
+sudo chown -R magma-viewer:magma-viewer /var/lib/magma-viewer/images &&
+sudo chmod 0750 /var/lib/magma-viewer/images &&
+sudo systemctl start magma-viewer.service
+```
 
 ## 许可证
 

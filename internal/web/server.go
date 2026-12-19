@@ -52,7 +52,7 @@ type Server struct {
 	adminOverview struct {
 		mu          sync.Mutex
 		built       time.Time
-		generations map[string]uint64
+		generations map[string]overviewGeneration
 		body        map[string]any
 	}
 	ready struct {
@@ -66,6 +66,12 @@ type Server struct {
 	Version string
 	// Notifier sends test alerts from the admin page; nil when no webhook is configured.
 	Notifier *notify.Notifier
+}
+
+type overviewGeneration struct {
+	store    uint64
+	failures int
+	retryAt  time.Time
 }
 
 func (s *Server) invalidateOverview() {
@@ -700,18 +706,24 @@ func (s *Server) handleThumb(size store.Size) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		path, err := rt.Store.Thumb(r.PathValue("name"), size)
+		name := r.PathValue("name")
+		path, err := rt.Store.Thumb(name, size)
 		if errors.Is(err, store.ErrNotFound) {
 			http.NotFound(w, r)
 			return
 		}
 		if err != nil {
-			// Undecodable image: fall back to the original file.
 			log.Printf("thumb: %v", err)
-			s.handleImage(w, r)
+			path, err := rt.Store.Path(name)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			// Revalidate the original so a temporary failure doesn't hide a later rendition.
+			s.serveFile(w, r, path, "no-cache")
 			return
 		}
-		s.serveFile(w, r, path, s.imageCache(rt.Store, r.PathValue("name")))
+		s.serveFile(w, r, path, s.imageCache(rt.Store, name))
 	}
 }
 

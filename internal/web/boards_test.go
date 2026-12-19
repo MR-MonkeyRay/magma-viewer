@@ -5,6 +5,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -826,6 +830,114 @@ func TestAdminHistoryLimit(t *testing.T) {
 		when, err := time.Parse(time.RFC3339Nano, item["time"].(string))
 		if err != nil || !when.Equal(start.Add(time.Duration(249-i)*time.Minute)) {
 			t.Fatalf("history item %d: %v, %v", i, item, err)
+		}
+	}
+}
+
+func TestAdminFailureSummaryAndOverviewCache(t *testing.T) {
+	var failing atomic.Bool
+	var imageData bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	img.Set(0, 0, color.White)
+	if err := png.Encode(&imageData, img); err != nil {
+		t.Fatal(err)
+	}
+	picture := imageData.Bytes()
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if failing.Load() {
+			http.Error(w, "failed", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(picture)
+	}))
+	defer source.Close()
+
+	cfg := &config.Config{Admin: config.Admin{Username: "admin", Password: "pw", SessionTTL: time.Hour}, Magma: config.Magma{Timeout: time.Second}}
+	s, boards, _ := newTestWebServer(t, cfg, false)
+	b, err := boards.Create(board.Settings{Name: "Failing", URL: source.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, _, err := boards.Resolve(b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := rt.Fetcher.Run(t.Context()); err != nil || (got.Result != fetcher.ResultUnchanged && got.Result != fetcher.ResultSaved) {
+		t.Fatalf("initial fetch: %+v, %v", got, err)
+	}
+
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	cookie := login(t, srv.URL)
+	getAdmin := func(path string) map[string]any {
+		t.Helper()
+		return decode(t, get(t, srv.URL+path, cookie))
+	}
+	// Build the cache while healthy, then change only fetch status.
+	if got := getAdmin("/api/admin/overview"); len(got["boards"].([]any)) != 1 {
+		t.Fatalf("initial overview: %v", got)
+	}
+	failing.Store(true)
+	for i := 0; i < 3; i++ {
+		if _, err := rt.Fetcher.Run(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkFailure := func(item map[string]any) {
+		t.Helper()
+		if item["failures"] != float64(3) || item["code"] != fetcher.CodeHTTP {
+			t.Fatalf("failure fields: %v", item)
+		}
+		if _, ok := item["retry_at"].(string); !ok {
+			t.Fatalf("retry_at missing: %v", item)
+		}
+	}
+	admin := getAdmin("/api/admin/boards")
+	checkFailure(admin["items"].([]any)[0].(map[string]any))
+	overview := getAdmin("/api/admin/overview")
+	checkFailure(overview["boards"].([]any)[0].(map[string]any))
+
+	public := decode(t, get(t, srv.URL+"/api/boards", nil))
+	publicItem := public["items"].([]any)[0].(map[string]any)
+	for _, key := range []string{"failures", "code", "retry_at"} {
+		if _, ok := publicItem[key]; ok {
+			t.Fatalf("public boards leaked %s: %v", key, publicItem)
+		}
+	}
+	images := decode(t, get(t, srv.URL+"/api/images?board="+b.ID, nil))
+	if task := images["task"].(map[string]any); task["failures"] != float64(3) || task["code"] != fetcher.CodeHTTP {
+		t.Fatalf("public task changed: %v", task)
+	}
+	for _, key := range []string{"failures", "code", "retry_at"} {
+		if _, ok := images[key]; ok {
+			t.Fatalf("public images leaked Summary field %s: %v", key, images)
+		}
+	}
+	v1 := decode(t, get(t, srv.URL+"/api/v1/boards", nil))
+	v1Item := v1["items"].([]any)[0].(map[string]any)
+	for _, key := range []string{"failures", "code", "retry_at"} {
+		if _, ok := v1Item[key]; ok {
+			t.Fatalf("v1 boards leaked %s: %v", key, v1Item)
+		}
+	}
+
+	failing.Store(false)
+	if got, err := rt.Fetcher.Run(t.Context()); err != nil || got.Failures != 0 || got.Result != fetcher.ResultUnchanged {
+		t.Fatalf("recovery fetch: %+v, %v", got, err)
+	}
+	for _, path := range []string{"/api/admin/boards", "/api/admin/overview"} {
+		body := getAdmin(path)
+		var item map[string]any
+		if path == "/api/admin/boards" {
+			item = body["items"].([]any)[0].(map[string]any)
+		} else {
+			item = body["boards"].([]any)[0].(map[string]any)
+		}
+		for _, key := range []string{"failures", "code", "retry_at"} {
+			if _, ok := item[key]; ok {
+				t.Fatalf("recovered %s still has %s: %v", path, key, item)
+			}
 		}
 	}
 }

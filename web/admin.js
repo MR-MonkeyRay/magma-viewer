@@ -249,8 +249,32 @@
   const seg = (name, options, label) => `<div class="admin-seg" role="radiogroup" aria-label="${esc(label)}">${options.map(([value, text]) => `<label><input type="radio" name="${name}" value="${esc(value)}"><span>${esc(text)}</span></label>`).join('')}</div>`;
   const stats = (html) => `<dl class="stats">${html}</dl>`;
   const stat = (key, value) => `<dt>${esc(t(key))}</dt><dd>${esc(value)}</dd>`;
+  const boardSyncState = (board) => ['syncing', 'paused', 'pending', 'ended'].includes(board.state) ? board.state : board.paused ? 'paused' : 'syncing';
+  const boardFailing = (board) => boardSyncState(board) === 'syncing' && !board.paused && board.failures > 0;
+  // Scheduled runs before retry_at are skipped after repeated failures (with 2 s of slack, as in app.js).
+  const backingOff = (board) => validTime(board.retry_at) && (!validTime(board.next_run) || new Date(board.retry_at) - 2000 > new Date(board.next_run));
+  const nextAttempt = (board) => backingOff(board) ? board.retry_at : (validTime(board.next_run) ? board.next_run : '');
+  function shortTime(value) {
+    if (!validTime(value)) return t('status.none');
+    const d = new Date(value), now = new Date();
+    const today = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    return today ? d.toLocaleTimeString(i18n.locale, { timeStyle: 'short' })
+      : d.toLocaleString(i18n.locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+  function overviewNextRun(board) {
+    if (boardSyncState(board) !== 'syncing' || board.paused) return '—';
+    const at = nextAttempt(board);
+    if (!at) return t('status.none');
+    return boardFailing(board) ? t('admin.retryAt', { time: dateTime(at) }) : dateTime(at);
+  }
+  function boardMetaTime(board) {
+    if (!boardFailing(board)) return relTime(board.latest);
+    const at = nextAttempt(board);
+    return at ? t('admin.retryAt', { time: shortTime(at) }) : t('status.none');
+  }
   function boardState(board) {
-    const value = ['syncing', 'paused', 'pending', 'ended'].includes(board.state) ? board.state : board.paused ? 'paused' : 'syncing';
+    const value = boardSyncState(board);
+    if (boardFailing(board)) return `<span class="na-tag state-failing">${icon('i-alert')}<span>${esc(t('admin.failing'))}</span></span>`;
     return `<span class="na-tag state-${value}${value === 'syncing' ? ' on' : ''}">${esc(t(`admin.${value}`))}</span>`;
   }
   async function renderOverview(container, route, context) {
@@ -268,7 +292,7 @@
     if (context.fresh) container.classList.add('admin-no-enter');
     container.innerHTML = `<div class="admin-cards">${cards.map(([key, value, sub]) => `<dl class="admin-card"><dt>${esc(t(key))}</dt><dd>${esc(value)}${sub ? `<small>${esc(sub)}</small>` : ''}</dd></dl>`).join('')}</div>`;
     if (!context.fresh && !context.static) animateCardCounts(container, context);
-    const table = boards.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr>${['admin.boardName', 'admin.state', 'admin.images', 'admin.latest', 'admin.nextRun'].map((k) => `<th scope="col">${esc(t(k))}</th>`).join('')}</tr></thead><tbody>${boards.map((b) => `<tr><td><a href="#boards/${encodeURIComponent(b.id)}">${esc(b.name)}</a></td><td>${boardState(b)}</td><td>${fmtNum(b.count)}</td><td title="${esc(dateTime(b.latest))}">${esc(relTime(b.latest))}</td><td>${esc(b.state === 'syncing' && !b.paused ? dateTime(b.next_run) : '—')}</td></tr>`).join('')}</tbody></table></div>` : emptyHTML(t('admin.emptyBoards'));
+    const table = boards.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr>${['admin.boardName', 'admin.state', 'admin.images', 'admin.latest', 'admin.nextRun'].map((k) => `<th scope="col">${esc(t(k))}</th>`).join('')}</tr></thead><tbody>${boards.map((b) => `<tr><td><a href="#boards/${encodeURIComponent(b.id)}">${esc(b.name)}</a></td><td>${boardState(b)}</td><td>${fmtNum(b.count)}</td><td title="${esc(dateTime(b.latest))}">${esc(relTime(b.latest))}</td><td>${esc(overviewNextRun(b))}</td></tr>`).join('')}</tbody></table></div>` : emptyHTML(t('admin.emptyBoards'));
     container.insertAdjacentHTML('beforeend', panel('admin.boards', table) + panel('admin.sharedCredentials', stats(cookieRow(data.shared_cookie) + tokenRow(data.shared_token))));
     if (data.maintenance) {
       const op = data.maintenance;
@@ -579,8 +603,25 @@
     return `<div class="admin-operation${operationRunning(op) ? ' running' : ''}" role="status"><p>${esc(operationLabel(op.kind))} · ${esc(operationLabel(op.phase))}</p>${meter(op.done, op.total, t('admin.maintenance'))}<p>${esc(t('admin.maintenanceProgress', { done: fmtNum(op.done), total: fmtNum(op.total) }))}</p>${op.error ? `<p class="form-error">${esc(op.error)}</p>` : ''}</div>`;
   }
   function routeTimer(context, fn, delay) {
-    const timer = setTimeout(() => { removeCleanup(); if (context.isCurrent()) fn(); }, delay);
-    const removeCleanup = context.onCleanup(() => clearTimeout(timer));
+    let timer = 0, waiting = false;
+    const onVisible = () => { if (!document.hidden) fire(); };
+    const cancel = () => {
+      clearTimeout(timer);
+      if (waiting) { waiting = false; document.removeEventListener('visibilitychange', onVisible); }
+    };
+    const removeCleanup = context.onCleanup(cancel);
+    // Pause due timers while hidden so background tabs stop polling, then run once visible again.
+    function fire() {
+      if (!context.isCurrent()) { cancel(); removeCleanup(); return; }
+      if (document.hidden) {
+        if (!waiting) { waiting = true; document.addEventListener('visibilitychange', onVisible); }
+        return;
+      }
+      cancel();
+      removeCleanup();
+      fn();
+    }
+    timer = setTimeout(fire, delay);
   }
   function localDate(value) {
     if (!validTime(value)) return '';
@@ -760,13 +801,37 @@
     const detail = el('div', { className: 'admin-split-main admin-board-detail' });
     const layout = el('div', { className: `admin-split admin-boards${route.id ? ' has-detail' : ''}` }, side, detail);
     container.replaceChildren(layout);
-    let listPainted = false;
+    let listSignature = '';
     function paintList() {
-      const stagger = !listPainted && !context.samePage && !context.static && !reducedMotion();
-      listPainted = true;
-      side.innerHTML = `<a class="btn ghost" href="#boards/new"${route.id === 'new' ? ' aria-current="page"' : ''}>${icon('i-plus')}<span>${esc(t('admin.board.new'))}</span></a><ul class="admin-board-list${stagger ? ' admin-stagger' : ''}">${items.map((item, i) => `<li${stagger ? ` style="--i:${i}"` : ''}><a class="admin-board-item" href="${boardURL(item.id)}" ${route.id === item.id ? 'aria-current="page"' : ''}><strong>${esc(item.name)}</strong><span class="admin-board-meta">${boardState(item)}${esc(t('status.countValue', { n: item.count }))} · ${esc(relTime(item.latest))}${item.hidden ? ` · ${esc(t('board.hidden'))}` : ''}</span></a></li>`).join('')}</ul>${!items.length ? `<p class="na-empty">${esc(t('admin.emptyBoards'))}</p>` : ''}`;
-      const maintaining = others.filter((item) => ['archiving', 'deleting'].includes(item.lifecycle));
-      if (maintaining.length) side.insertAdjacentHTML('beforeend', `<section class="admin-board-maintaining"><h2>${esc(t('admin.board.maintenance'))}</h2>${maintaining.map((item) => `<div><strong>${esc(item.name)}</strong>${item.operation ? operationHTML(item.operation) : `<p>${esc(t('admin.operation.working'))}</p>`}</div>`).join('')}</section>`);
+      const maintaining = others.filter((item) => ['archiving', 'deleting'].includes(item.lifecycle) || (item.lifecycle === 'archived' && (operationRunning(item.operation) || item.operation?.error)));
+      // Build without entrance stagger so unchanged refreshes match and leave the DOM alone.
+      const html = `<a class="btn ghost" href="#boards/new"${route.id === 'new' ? ' aria-current="page"' : ''}>${icon('i-plus')}<span>${esc(t('admin.board.new'))}</span></a><ul class="admin-board-list">${items.map((item) => `<li><a class="admin-board-item" href="${boardURL(item.id)}" ${route.id === item.id ? 'aria-current="page"' : ''}><strong>${esc(item.name)}</strong><span class="admin-board-meta">${boardState(item)}${esc(t('status.countValue', { n: item.count }))} · ${esc(boardMetaTime(item))}${item.hidden ? ` · ${esc(t('board.hidden'))}` : ''}</span></a></li>`).join('')}</ul>${!items.length ? `<p class="na-empty">${esc(t('admin.emptyBoards'))}</p>` : ''}${maintaining.length ? `<section class="admin-board-maintaining"><h2>${esc(t('admin.board.maintenance'))}</h2>${maintaining.map((item) => `<div><strong>${esc(item.name)}</strong>${item.operation ? operationHTML(item.operation) : `<p>${esc(t('admin.operation.working'))}</p>`}</div>`).join('')}</section>` : ''}`;
+      if (html === listSignature) return;
+      const stagger = !listSignature && !context.samePage && !context.static && !reducedMotion();
+      listSignature = html;
+      const active = side.contains(document.activeElement) ? document.activeElement.closest('a[href]') : null;
+      const focusHref = active?.getAttribute('href') || '';
+      const focusIsItem = !!active?.classList.contains('admin-board-item');
+      const focusIndex = focusIsItem ? [...side.querySelectorAll('.admin-board-item')].indexOf(active) : -1;
+      const { scrollTop, scrollLeft } = side;
+      const listScrollTop = $('.admin-board-list', side)?.scrollTop || 0;
+      side.innerHTML = html;
+      if (stagger) {
+        const list = $('.admin-board-list', side);
+        list.classList.add('admin-stagger');
+        [...list.children].forEach((li, i) => li.style.setProperty('--i', i));
+      }
+      if (scrollTop) side.scrollTop = scrollTop;
+      if (scrollLeft) side.scrollLeft = scrollLeft;
+      if (listScrollTop) $('.admin-board-list', side).scrollTop = listScrollTop;
+      if (active) {
+        const links = [...side.querySelectorAll('.admin-board-item')];
+        // Restore focus to the same entry, or a neighbour in the sidebar if that board disappeared.
+        const target = focusIsItem
+          ? links.find((a) => a.getAttribute('href') === focusHref) || links[Math.min(focusIndex, links.length - 1)] || $(':scope > a', side)
+          : $(':scope > a', side);
+        target?.focus({ preventScroll: true });
+      }
     }
     const back = () => el('a', { className: 'admin-board-back', href: '#boards', textContent: t('admin.board.back') });
     paintList();
@@ -782,10 +847,11 @@
     } else {
       detail.append(back());
       const header = el('header', { className: 'admin-board-header' });
+      const failNotice = el('div', { className: 'now-warn admin-fail', hidden: true });
       const tabs = el('nav', { className: 'admin-board-tabs', 'aria-label': t('admin.board.tabs') });
       const content = el('div');
       const guide = el('div', { className: 'admin-guide', role: 'status', hidden: true });
-      detail.append(header, guide, tabs, content);
+      detail.append(header, failNotice, guide, tabs, content);
       const tab = route.tab || 'settings';
       tabs.innerHTML = ['settings', 'history', 'data'].map((key) => `<a href="${boardURL(board.id, key)}" ${key === tab ? 'aria-current="page"' : ''}>${esc(t(`admin.board.${key}`))}</a>`).join('');
       const tabSlider = createSlider(tabs, { className: 'admin-tab-indicator', insetX: 10, horizontalOnly: true });
@@ -801,16 +867,65 @@
         }
       } else tabSlider.move(activeTab, false);
       activeTab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      let headerBusy = false, headerSignature = '', guideSignature = '', guideError = '', cookieRefused = false, reloadHistory = null;
+      let headerBusy = false, headerSignature = '', failSignature = '', failAnnounced = !!context.tabDir && boardFailing(board), failAnnounceTimer = 0, guideSignature = '', guideError = '', cookieRefused = false, reloadHistory = null;
+      context.onCleanup(() => {
+        clearTimeout(failAnnounceTimer);
+        const live = $('#admin-notice-live');
+        if (live) live.textContent = '';
+      });
       const dataStats = () => stat('admin.images', fmtNum(board.count)) + stat('admin.originalBytes', bytes(board.bytes)) + stat('admin.latest', dateTime(board.latest)) + stat('admin.board.createdAt', dateTime(board.created)) + stat('admin.board.id', board.id);
       const locked = () => !!overview.maintenance || [...items, ...others].some((item) => operationRunning(item.operation));
+      function paintFail() {
+        const active = items.some((item) => item.id === board.id);
+        const failing = active && boardFailing(board);
+        const code = failing ? (board.code || '') : '';
+        const at = failing ? nextAttempt(board) : '';
+        const retry = at ? t('admin.fail.retry', { time: dateTime(at) }) : '';
+        const own = board.cookie?.source === 'board';
+        const signature = JSON.stringify([failing, failing ? board.failures : 0, code, retry, own]);
+        if (signature === failSignature) return;
+        failSignature = signature;
+        const focused = failNotice.contains(document.activeElement);
+        failNotice.hidden = !failing;
+        if (!failing) {
+          failNotice.innerHTML = '';
+          failAnnounced = false;
+          clearTimeout(failAnnounceTimer);
+          if (focused) $('[aria-current]', tabs)?.focus({ preventScroll: true });
+          return;
+        }
+        const key = `fail.${code}`;
+        const reason = code && t(key) !== key ? t(key) : t('fail.other');
+        const cookieAction = code === 'auth' || code === 'not_image';
+        const action = cookieAction
+          ? `<a class="btn primary" href="${own ? boardURL(board.id, 'settings') : '#cookie'}"><span>${esc(t('admin.fail.updateCookie'))}</span></a>`
+          : `<a class="linkish" href="${boardURL(board.id, 'history')}">${esc(t('fail.details'))}</a>`;
+        failNotice.innerHTML = `<div class="admin-fail-body"><p class="now-warn-title">${icon('i-alert')}<span>${esc(t('fail.title', { n: board.failures }))}</span></p><p>${esc(reason)}</p>${retry ? `<p class="admin-fail-retry">${esc(retry)}</p>` : ''}</div>${action}`;
+        if (cookieAction && own && tab === 'settings') $('a', failNotice)?.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation(); // the page's own link handler would open the tab afresh
+          $('#board-cookie', content)?.focus();
+        });
+        if (focused) $('a', failNotice)?.focus({ preventScroll: true });
+        if (!failAnnounced) {
+          failAnnounced = true;
+          const live = $('#admin-notice-live');
+          if (live) {
+            const msg = [t('fail.title', { n: board.failures }), reason, retry].filter(Boolean).join(i18n.lang === 'zh' ? '，' : '. ');
+            live.textContent = '';
+            clearTimeout(failAnnounceTimer);
+            failAnnounceTimer = setTimeout(() => { if (context.isCurrent()) live.textContent = msg; }, 60);
+          }
+        }
+      }
       // A new board is paused and empty: try one fetch first, then let the schedule take over.
       function paintGuide() {
         const { cookie, token } = board;
         const past = (time) => validTime(time) && new Date(time) <= new Date();
         const ready = !!cookie && cookie.source !== 'none' && !(token && past(token.expires)) && !cookieRefused;
-        // Nothing to suggest while the board is archived or deleted, once its period is over, or while it waits to start.
-        const over = past(board.sync_until) || !items.some((item) => item.id === board.id);
+        // Nothing to suggest while the board is archived or deleted, once its period is over, while it waits to start,
+        // or while the failure notice above already reports what went wrong.
+        const over = past(board.sync_until) || !items.some((item) => item.id === board.id) || boardFailing(board);
         const step = over ? '' : !board.count ? (!ready ? 'noCookie' : board.state === 'pending' ? '' : 'first') : board.count === 1 && board.paused ? 'saved' : '';
         // A cookie of the board's own is what counts for it, not the shared one.
         const own = cookie?.source === 'board';
@@ -834,15 +949,17 @@
         if (focused) $('.btn', guide).focus({ preventScroll: true });
       }
       function paintHeader() {
+        paintFail();
         paintGuide();
-        const signature = JSON.stringify([board.name, board.state, board.paused, headerBusy]);
+        const signature = JSON.stringify([board.name, board.state, board.paused, boardFailing(board), headerBusy]);
         if (signature === headerSignature) return;
         headerSignature = signature;
-        const focused = header.contains(document.activeElement) ? document.activeElement.id || '.switch' : '';
-        header.innerHTML = `<div class="admin-board-title"><h2>${esc(board.name)}</h2>${boardState(board)}</div><div class="admin-board-actions"><span class="admin-auto"><span aria-hidden="true">${esc(t('schedule.auto'))}</span><button type="button" class="switch" role="switch" aria-checked="${!board.paused}" aria-label="${esc(t('schedule.auto'))}" ${headerBusy ? 'disabled' : ''}></button></span><button type="button" class="btn ghost${headerBusy === 'fetch' ? ' loading' : ''}" id="board-fetch" ${headerBusy ? 'disabled' : ''}>${icon('i-refresh')}<span>${esc(t('status.fetchNow'))}</span></button><a class="icon-btn" href="/?board=${encodeURIComponent(board.id)}" title="${esc(t('admin.board.gallery'))}" aria-label="${esc(t('admin.board.gallery'))}">${icon('i-open')}</a></div>`;
+        const active = header.contains(document.activeElement) ? document.activeElement : null;
+        const focused = active ? (active.id ? `#${active.id}` : active.matches('.switch') ? '.switch' : '') : '';
+        header.innerHTML = `<div class="admin-board-title"><h2>${esc(board.name)}</h2>${boardState(board)}</div><div class="admin-board-actions"><span class="admin-auto"><span aria-hidden="true">${esc(t('schedule.auto'))}</span><button type="button" class="switch" role="switch" aria-checked="${!board.paused}" aria-label="${esc(t('schedule.auto'))}" ${headerBusy ? 'disabled' : ''}></button></span><button type="button" class="btn ghost${headerBusy === 'fetch' ? ' loading' : ''}" id="board-fetch" ${headerBusy ? 'disabled' : ''}>${icon('i-refresh')}<span>${esc(t('status.fetchNow'))}</span></button><a class="icon-btn" id="board-gallery" href="/?board=${encodeURIComponent(board.id)}" title="${esc(t('admin.board.gallery'))}" aria-label="${esc(t('admin.board.gallery'))}">${icon('i-open')}</a></div>`;
         $('.switch', header).addEventListener('click', () => headerAction('schedule'));
         $('#board-fetch', header).addEventListener('click', () => headerAction('fetch'));
-        if (focused) $(focused === '.switch' ? focused : `#${focused}`, header)?.focus({ preventScroll: true });
+        if (focused) $(focused, header)?.focus({ preventScroll: true });
       }
       async function refresh() {
         const result = await Promise.all([api('/api/admin/boards'), getOverview(true)]);
@@ -883,7 +1000,7 @@
       if (tab === 'settings') {
         const settings = el('div'), cookies = el('div'); content.append(settings, cookies);
         const editor = renderBoardSettings(settings, board, overview, context, async (result) => { board = { ...board, ...result }; guideError = ''; cookieRefused = false; paintHeader(); await refresh(); });
-        const cookieEditor = renderBoardCookie(cookies, board, context, (data) => { board = { ...board, cookie: data, token: data.token }; guideError = ''; cookieRefused = false; paintGuide(); });
+        const cookieEditor = renderBoardCookie(cookies, board, context, (data) => { board = { ...board, cookie: data, token: data.token }; guideError = ''; cookieRefused = false; paintHeader(); });
         setUnsavedGuard(() => editor.dirty() || cookieEditor.dirty());
       } else if (tab === 'history') {
         let request = 0;
