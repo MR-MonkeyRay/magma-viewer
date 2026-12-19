@@ -137,6 +137,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/notices/{id}", s.adminOnly(s.handleSaveNotice))
 	mux.HandleFunc("DELETE /api/notices/{id}", s.adminOnly(s.handleDeleteNotice))
 
+	// The documented public API; the routes above serve this site's own pages and may change with them.
+	mux.HandleFunc("GET /api/v1/latest", s.handleV1Latest)
+	mux.HandleFunc("GET /api/v1/boards", s.handleV1Boards)
+	mux.HandleFunc("GET /api/v1/boards/{id}", s.handleV1Board)
+	mux.HandleFunc("GET /api/v1/boards/{id}/images", s.handleV1Images)
+	mux.HandleFunc("GET /api/v1/", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "接口不存在")
+	})
+
 	mux.HandleFunc("GET /img/{name}", s.handleImage)
 	mux.HandleFunc("GET /thumb/{name}", s.handleThumb(store.Small))
 	mux.HandleFunc("GET /preview/{name}", s.handleThumb(store.Preview))
@@ -300,11 +309,8 @@ func (s *Server) locator(r *http.Request, asc bool) store.Locator {
 
 // zone resolves a viewer's IANA zone name, falling back to the server's.
 func (s *Server) zone(tz string) *time.Location {
-	// Only canonical names: aliases such as Europe/./Paris would each take a cache slot.
-	if tz != "" && len(tz) <= 64 && path.Clean(tz) == tz {
-		if l := s.location(tz); l != nil {
-			return l
-		}
+	if l := s.location(tz); l != nil {
+		return l
 	}
 	return time.Local
 }
@@ -355,6 +361,10 @@ func (s *Server) overviewJSON(rt *board.Runtime, loc *time.Location) []byte {
 
 // location loads an IANA zone once; nil when the name is unknown.
 func (s *Server) location(tz string) *time.Location {
+	// Only canonical names: aliases such as Europe/./Paris would each take a cache slot.
+	if tz == "" || tz == "Local" || len(tz) > 64 || path.Clean(tz) != tz {
+		return nil
+	}
 	if l, ok := s.zones.Load(tz); ok {
 		return l.(*time.Location)
 	}
