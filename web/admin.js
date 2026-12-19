@@ -579,8 +579,25 @@
     return `<div class="admin-operation${operationRunning(op) ? ' running' : ''}" role="status"><p>${esc(operationLabel(op.kind))} · ${esc(operationLabel(op.phase))}</p>${meter(op.done, op.total, t('admin.maintenance'))}<p>${esc(t('admin.maintenanceProgress', { done: fmtNum(op.done), total: fmtNum(op.total) }))}</p>${op.error ? `<p class="form-error">${esc(op.error)}</p>` : ''}</div>`;
   }
   function routeTimer(context, fn, delay) {
-    const timer = setTimeout(() => { removeCleanup(); if (context.isCurrent()) fn(); }, delay);
-    const removeCleanup = context.onCleanup(() => clearTimeout(timer));
+    let timer = 0, waiting = false;
+    const onVisible = () => { if (!document.hidden) fire(); };
+    const cancel = () => {
+      clearTimeout(timer);
+      if (waiting) { waiting = false; document.removeEventListener('visibilitychange', onVisible); }
+    };
+    const removeCleanup = context.onCleanup(cancel);
+    // Pause due timers while hidden so background tabs stop polling, then run once visible again.
+    function fire() {
+      if (!context.isCurrent()) { cancel(); removeCleanup(); return; }
+      if (document.hidden) {
+        if (!waiting) { waiting = true; document.addEventListener('visibilitychange', onVisible); }
+        return;
+      }
+      cancel();
+      removeCleanup();
+      fn();
+    }
+    timer = setTimeout(fire, delay);
   }
   function localDate(value) {
     if (!validTime(value)) return '';
@@ -760,13 +777,37 @@
     const detail = el('div', { className: 'admin-split-main admin-board-detail' });
     const layout = el('div', { className: `admin-split admin-boards${route.id ? ' has-detail' : ''}` }, side, detail);
     container.replaceChildren(layout);
-    let listPainted = false;
+    let listSignature = '';
     function paintList() {
-      const stagger = !listPainted && !context.samePage && !context.static && !reducedMotion();
-      listPainted = true;
-      side.innerHTML = `<a class="btn ghost" href="#boards/new"${route.id === 'new' ? ' aria-current="page"' : ''}>${icon('i-plus')}<span>${esc(t('admin.board.new'))}</span></a><ul class="admin-board-list${stagger ? ' admin-stagger' : ''}">${items.map((item, i) => `<li${stagger ? ` style="--i:${i}"` : ''}><a class="admin-board-item" href="${boardURL(item.id)}" ${route.id === item.id ? 'aria-current="page"' : ''}><strong>${esc(item.name)}</strong><span class="admin-board-meta">${boardState(item)}${esc(t('status.countValue', { n: item.count }))} · ${esc(relTime(item.latest))}${item.hidden ? ` · ${esc(t('board.hidden'))}` : ''}</span></a></li>`).join('')}</ul>${!items.length ? `<p class="na-empty">${esc(t('admin.emptyBoards'))}</p>` : ''}`;
       const maintaining = others.filter((item) => ['archiving', 'deleting'].includes(item.lifecycle));
-      if (maintaining.length) side.insertAdjacentHTML('beforeend', `<section class="admin-board-maintaining"><h2>${esc(t('admin.board.maintenance'))}</h2>${maintaining.map((item) => `<div><strong>${esc(item.name)}</strong>${item.operation ? operationHTML(item.operation) : `<p>${esc(t('admin.operation.working'))}</p>`}</div>`).join('')}</section>`);
+      // Build without entrance stagger so unchanged refreshes match and leave the DOM alone.
+      const html = `<a class="btn ghost" href="#boards/new"${route.id === 'new' ? ' aria-current="page"' : ''}>${icon('i-plus')}<span>${esc(t('admin.board.new'))}</span></a><ul class="admin-board-list">${items.map((item) => `<li><a class="admin-board-item" href="${boardURL(item.id)}" ${route.id === item.id ? 'aria-current="page"' : ''}><strong>${esc(item.name)}</strong><span class="admin-board-meta">${boardState(item)}${esc(t('status.countValue', { n: item.count }))} · ${esc(relTime(item.latest))}${item.hidden ? ` · ${esc(t('board.hidden'))}` : ''}</span></a></li>`).join('')}</ul>${!items.length ? `<p class="na-empty">${esc(t('admin.emptyBoards'))}</p>` : ''}${maintaining.length ? `<section class="admin-board-maintaining"><h2>${esc(t('admin.board.maintenance'))}</h2>${maintaining.map((item) => `<div><strong>${esc(item.name)}</strong>${item.operation ? operationHTML(item.operation) : `<p>${esc(t('admin.operation.working'))}</p>`}</div>`).join('')}</section>` : ''}`;
+      if (html === listSignature) return;
+      const stagger = !listSignature && !context.samePage && !context.static && !reducedMotion();
+      listSignature = html;
+      const active = side.contains(document.activeElement) ? document.activeElement.closest('a[href]') : null;
+      const focusHref = active?.getAttribute('href') || '';
+      const focusIsItem = !!active?.classList.contains('admin-board-item');
+      const focusIndex = focusIsItem ? [...side.querySelectorAll('.admin-board-item')].indexOf(active) : -1;
+      const { scrollTop, scrollLeft } = side;
+      const listScrollTop = $('.admin-board-list', side)?.scrollTop || 0;
+      side.innerHTML = html;
+      if (stagger) {
+        const list = $('.admin-board-list', side);
+        list.classList.add('admin-stagger');
+        [...list.children].forEach((li, i) => li.style.setProperty('--i', i));
+      }
+      if (scrollTop) side.scrollTop = scrollTop;
+      if (scrollLeft) side.scrollLeft = scrollLeft;
+      if (listScrollTop) $('.admin-board-list', side).scrollTop = listScrollTop;
+      if (active) {
+        const links = [...side.querySelectorAll('.admin-board-item')];
+        // Restore focus to the same entry, or a neighbour in the sidebar if that board disappeared.
+        const target = focusIsItem
+          ? links.find((a) => a.getAttribute('href') === focusHref) || links[Math.min(focusIndex, links.length - 1)] || $(':scope > a', side)
+          : $(':scope > a', side);
+        target?.focus({ preventScroll: true });
+      }
     }
     const back = () => el('a', { className: 'admin-board-back', href: '#boards', textContent: t('admin.board.back') });
     paintList();
