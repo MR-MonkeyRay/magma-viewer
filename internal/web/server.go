@@ -97,14 +97,17 @@ func New(cfg *config.Config, boards *board.Manager, creds *fetcher.Credentials, 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.handleAsset)
-	mux.HandleFunc("GET /admin", s.handleAsset)
-	mux.HandleFunc("GET /admin/{$}", func(w http.ResponseWriter, r *http.Request) {
-		target := "/admin"
-		if r.URL.RawQuery != "" {
-			target += "?" + r.URL.RawQuery
-		}
-		http.Redirect(w, r, target, http.StatusPermanentRedirect)
-	})
+	for _, page := range []string{"/admin", "/docs"} {
+		mux.HandleFunc("GET "+page, s.handleAsset)
+		// The pages link their assets relative to the root.
+		mux.HandleFunc("GET "+page+"/{$}", func(w http.ResponseWriter, r *http.Request) {
+			target := page
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusPermanentRedirect)
+		})
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
 	mux.HandleFunc("GET /readyz", s.handleReady)
 
@@ -136,6 +139,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/notices", s.adminOnly(s.handleSaveNotice))
 	mux.HandleFunc("PUT /api/notices/{id}", s.adminOnly(s.handleSaveNotice))
 	mux.HandleFunc("DELETE /api/notices/{id}", s.adminOnly(s.handleDeleteNotice))
+
+	// The documented public API; the routes above serve this site's own pages and may change with them.
+	mux.HandleFunc("GET /api/v1/latest", s.handleV1Latest)
+	mux.HandleFunc("GET /api/v1/boards", s.handleV1Boards)
+	mux.HandleFunc("GET /api/v1/boards/{id}", s.handleV1Board)
+	mux.HandleFunc("GET /api/v1/boards/{id}/images", s.handleV1Images)
+	mux.HandleFunc("GET /api/v1/", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "接口不存在")
+	})
 
 	mux.HandleFunc("GET /img/{name}", s.handleImage)
 	mux.HandleFunc("GET /thumb/{name}", s.handleThumb(store.Small))
@@ -291,20 +303,37 @@ func (s *Server) locator(r *http.Request, asc bool) store.Locator {
 	if name := q.Get("around"); name != "" {
 		return store.ByName(name)
 	}
-	day, err := time.ParseInLocation(time.DateOnly, q.Get("date"), s.zone(q.Get("tz")))
+	day, err := time.Parse(time.DateOnly, q.Get("date"))
 	if err != nil {
 		return nil
 	}
-	return store.ByDay(day, asc)
+	if !asc {
+		day = day.AddDate(0, 0, 1) // advance the calendar date before applying the zone
+	}
+	return store.ByDay(dayStart(day, s.zone(q.Get("tz"))), asc)
+}
+
+// dayStart finds the first instant of a civil date (given as midnight UTC).
+// Try the offsets in chronological order: midnight can repeat or be skipped.
+func dayStart(day time.Time, loc *time.Location) time.Time {
+	for t := day.Add(-24 * time.Hour).In(loc); ; {
+		_, offset := t.Zone()
+		midnight := day.Add(-time.Duration(offset) * time.Second)
+		if midnight.Before(t) {
+			return t // the clock jumped past midnight at this transition
+		}
+		_, next := t.ZoneBounds()
+		if next.IsZero() || midnight.Before(next) {
+			return midnight.In(loc)
+		}
+		t = next
+	}
 }
 
 // zone resolves a viewer's IANA zone name, falling back to the server's.
 func (s *Server) zone(tz string) *time.Location {
-	// Only canonical names: aliases such as Europe/./Paris would each take a cache slot.
-	if tz != "" && len(tz) <= 64 && path.Clean(tz) == tz {
-		if l := s.location(tz); l != nil {
-			return l
-		}
+	if l := s.location(tz); l != nil {
+		return l
 	}
 	return time.Local
 }
@@ -355,6 +384,10 @@ func (s *Server) overviewJSON(rt *board.Runtime, loc *time.Location) []byte {
 
 // location loads an IANA zone once; nil when the name is unknown.
 func (s *Server) location(tz string) *time.Location {
+	// Only canonical names: aliases such as Europe/./Paris would each take a cache slot.
+	if tz == "" || tz == "Local" || len(tz) > 64 || path.Clean(tz) != tz {
+		return nil
+	}
 	if l, ok := s.zones.Load(tz); ok {
 		return l.(*time.Location)
 	}

@@ -365,22 +365,20 @@ func ByName(name string) Locator {
 	}
 }
 
-// ByDay locates the item that opens the day starting at day in reading
-// order: the newest one on or before it (newest first), or the oldest on or
-// after it (oldest first). A day without pictures lands on its nearest
+// ByDay locates the oldest item at or after the day's start (asc), or the
+// newest item strictly before the next day's start (desc). The caller supplies
+// the corresponding boundary. A day without pictures lands on its nearest
 // neighbour in reading direction.
-func ByDay(day time.Time, asc bool) Locator {
+func ByDay(boundary time.Time, asc bool) Locator {
 	return func(items []Item, _ map[string]int) (int, bool) {
 		if len(items) == 0 {
 			return 0, false
 		}
-		before := func(t time.Time) int { // first position saved before t
-			return sort.Search(len(items), func(i int) bool { return items[i].Time.Before(t) })
-		}
+		i := sort.Search(len(items), func(i int) bool { return items[i].Time.Before(boundary) })
 		if asc {
-			return max(before(day)-1, 0), true
+			return max(i-1, 0), true
 		}
-		return min(before(day.AddDate(0, 0, 1)), len(items)-1), true
+		return min(i, len(items)-1), true
 	}
 }
 
@@ -411,6 +409,57 @@ func (s *Store) ListAt(page, size int, asc bool, loc Locator) (items []Item, tot
 		items = append(items, s.items[idx])
 	}
 	return items, total, page, focus
+}
+
+// Range selects pictures by time and position; see ListRange.
+type Range struct {
+	From, To time.Time // From is inclusive, To exclusive; zero leaves that end open
+	After    string    // continue past this picture in reading order
+	Asc      bool      // oldest first
+	Limit    int
+}
+
+// ListRange returns up to Limit items of a time span in reading order, how
+// many items the span holds in all and whether more follow. Continuing after
+// a name rather than at a page number keeps the sequence free of repeats and
+// gaps when a new picture arrives in between. ok is false when After names no
+// picture.
+func (s *Store) ListRange(q Range) (items []Item, total int, more, ok bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	before := func(t time.Time) int { // first position saved before t
+		return sort.Search(len(s.items), func(i int) bool { return s.items[i].Time.Before(t) })
+	}
+	start, end := 0, len(s.items)
+	if !q.To.IsZero() {
+		start = before(q.To)
+	}
+	if !q.From.IsZero() {
+		end = max(before(q.From), start)
+	}
+	total = end - start
+	if q.After != "" {
+		i, found := s.byName[q.After]
+		if !found {
+			return nil, 0, false, false
+		}
+		// The named picture may lie outside the span, which still bounds the result.
+		if q.Asc {
+			end = max(min(end, i), start)
+		} else {
+			start = min(max(start, i+1), end)
+		}
+	}
+	n := min(end-start, q.Limit)
+	items = make([]Item, 0, n)
+	for i := range n {
+		idx := start + i
+		if q.Asc {
+			idx = end - 1 - i
+		}
+		items = append(items, s.items[idx])
+	}
+	return items, total, end-start > n, true
 }
 
 // Writable checks that new files can be saved: a temp file can be written

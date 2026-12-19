@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -586,5 +587,87 @@ func TestGenerationChangesWithIndex(t *testing.T) {
 	s.Import(strings.NewReader("x"), "20261020-100000_"+strings.Repeat("a", 32)+".png")
 	if s.Generation() == g {
 		t.Fatal("generation unchanged after import")
+	}
+}
+
+func TestListRange(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(stamp string, c string) string {
+		t.Helper()
+		name := stamp + "_" + strings.Repeat(c, 32) + ".png"
+		if err := s.Import(strings.NewReader("img"), name); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	a := add("20261018-100000", "a")
+	b := add("20261019-100000", "b")
+	c := add("20261019-100000", "c") // same second as b
+	d := add("20261020-100000", "d")
+	e := add("20261021-100000", "e")
+	at := func(day, hour int) time.Time { return time.Date(2026, 10, day, hour, 0, 0, 0, time.UTC) }
+
+	for _, tc := range []struct {
+		name  string
+		q     Range
+		want  []string
+		total int
+		more  bool
+	}{
+		{"newest first", Range{Limit: 2}, []string{e, d}, 5, true},
+		{"oldest first", Range{Limit: 2, Asc: true}, []string{a, b}, 5, true},
+		{"exact page has no more", Range{Limit: 5}, []string{e, d, c, b, a}, 5, false},
+		{"from inclusive, to exclusive", Range{Limit: 9, From: at(19, 10), To: at(20, 10)}, []string{c, b}, 2, false},
+		{"after splits one second", Range{Limit: 9, Asc: true, After: b}, []string{c, d, e}, 5, false},
+		{"after the last", Range{Limit: 9, Asc: true, After: e}, []string{}, 5, false},
+		{"after before the span, oldest first", Range{Limit: 9, Asc: true, After: a, From: at(20, 0)}, []string{d, e}, 2, false},
+		{"after past the span, oldest first", Range{Limit: 9, Asc: true, After: e, To: at(20, 0)}, []string{}, 3, false},
+		{"after newer than the span, newest first", Range{Limit: 9, After: e, To: at(20, 0)}, []string{c, b, a}, 3, false},
+		{"after older than the span, newest first", Range{Limit: 9, After: a, From: at(20, 0)}, []string{}, 2, false},
+		{"empty span", Range{Limit: 9, From: at(22, 0)}, []string{}, 0, false},
+		{"inverted span", Range{Limit: 9, From: at(21, 0), To: at(19, 0)}, []string{}, 0, false},
+	} {
+		items, total, more, ok := s.ListRange(tc.q)
+		got := make([]string, 0, len(items))
+		for _, it := range items {
+			got = append(got, it.Name)
+		}
+		if !ok || total != tc.total || more != tc.more || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v total %d more %v ok %v, want %v total %d more %v", tc.name, got, total, more, ok, tc.want, tc.total, tc.more)
+		}
+	}
+	if _, _, _, ok := s.ListRange(Range{Limit: 9, After: "gone.png"}); ok {
+		t.Error("unknown after accepted")
+	}
+
+	// A picture saved between two pages neither repeats nor hides another one.
+	for _, asc := range []bool{false, true} {
+		seen := map[string]int{}
+		after := ""
+		for page := 0; ; page++ {
+			items, _, more, ok := s.ListRange(Range{Limit: 2, Asc: asc, After: after})
+			if !ok {
+				t.Fatal("after rejected")
+			}
+			for _, it := range items {
+				seen[it.Name]++
+				after = it.Name
+			}
+			if page == 0 {
+				add(fmt.Sprintf("2026102%d-100000", map[bool]int{false: 2, true: 3}[asc]), "f")
+			}
+			if !more {
+				break
+			}
+		}
+		for _, name := range []string{a, b, c, d, e} {
+			if seen[name] != 1 {
+				t.Errorf("asc %v: %s returned %d times", asc, name, seen[name])
+			}
+		}
 	}
 }
