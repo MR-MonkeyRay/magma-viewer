@@ -309,6 +309,8 @@
     hide(el.fresh);
     el.now.hidden = true;
     el.nowImg.removeAttribute('src');
+    el.nowTime.removeAttribute('datetime');
+    el.nowImg.alt = '';
     nowShown = '';
     delete el.now.dataset.name;
     delete el.now.dataset.thumb;
@@ -2117,7 +2119,7 @@
     i18n.set(i18n.lang === 'zh' ? 'en' : 'zh');
     i18n.apply();
     renderBoard();
-    if (el.nowTime.dateTime) el.nowImg.alt = picAlt(new Date(el.nowTime.dateTime));
+    if (!el.now.hidden && el.nowTime.dateTime) el.nowImg.alt = picAlt(new Date(el.nowTime.dateTime));
     renderReel();
     // A skeleton or an error has nothing to relabel yet; the next load renders in the new language.
     if (el.gallery.matches('.skeleton') || el.gallery.querySelector('.load-error')) renderControls(); else render();
@@ -2255,6 +2257,7 @@
     el.lbNext.disabled = i === state.items.length - 1 && state.page === state.pages;
 
     const d = new Date(it.time);
+    el.lbImg.alt = picAlt(d);
     el.lbpDate.textContent = fmtDay(d);
     el.lbpTime.textContent = fmtClock(d);
     el.lbpAgo.dataset.ago = it.time;

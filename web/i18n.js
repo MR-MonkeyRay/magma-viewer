@@ -229,7 +229,6 @@
       // ---- hero & reel ----
       'now.label': '画板最新状态',
       'now.open': '查看大图',
-      'now.imgAlt': '画板画面',
       'now.prev': '上一张（更早）',
       'now.next': '下一张（更新）',
       'now.prevTip': '上一张，更早（,）',
@@ -929,7 +928,6 @@
       // ---- hero & reel ----
       'now.label': 'Latest board state',
       'now.open': 'View full size',
-      'now.imgAlt': 'Board image',
       'now.prev': 'Previous (earlier)',
       'now.next': 'Next (newer)',
       'now.prevTip': 'Previous, earlier (,)',
