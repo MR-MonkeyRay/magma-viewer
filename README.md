@@ -81,7 +81,7 @@ curl "http://localhost:8080/api/v1/latest?limit=5"
 
 ### 搜索引擎收录
 
-- 首页、公开画板页和 `/docs` 会由服务端输出 `<title>`、`<meta name="description">`、`<link rel="canonical">`、Open Graph / Twitter 分享卡片以及 JSON-LD 结构化数据。
+- 首页、公开画板页和 `/docs` 会由服务端输出 `<title>`、`<meta name="description">`、`<link rel="canonical">` 以及 Open Graph / Twitter 分享卡片；首页和公开画板页还会输出 JSON-LD 结构化数据。
 - 应用内置生成 `/robots.txt` 与 `/sitemap.xml`（仅包含首页、`/docs` 及多画板时的公开画板地址）。
 - 管理后台（`/admin`）、JSON API（`/api/*`）、下载接口（`/download/*`）以及健康检查端点默认附带 `X-Robots-Tag: noindex`，不会被搜索引擎收录。
 - 隐藏画板会自动输出 `noindex` 且不会出现在 `/sitemap.xml` 中。
