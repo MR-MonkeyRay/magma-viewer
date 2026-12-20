@@ -149,6 +149,11 @@
   // ---------- boards ----------
   const boards = { items: [], suggested: '', legacy_id: '', query: null, ready: false, loading: null };
 
+  function picAlt(d) {
+    const b = boards.items.find((x) => x.id === state.board);
+    return b ? `${b.name} · ${fmtFull(d)}` : fmtFull(d);
+  }
+
   function boardFromURL() {
     const url = new URL(location.href);
     const id = url.searchParams.get('board');
@@ -1233,7 +1238,7 @@
     const thumb = boardURL(`/thumb/${enc(it.name)}`);
     return `<figure class="tile${sel ? ' selected' : ''}" data-i="${i}" data-name="${name}" style="--d:${i}">
       <button type="button" class="tile-check" aria-label="${esc(t('tile.selectAt', { time: fmtFull(d) }))}" aria-pressed="${sel}"><svg><use href="#i-check"/></svg></button>
-      <button type="button" class="tile-open" aria-label="${esc(t('tile.view', { time: fmtFull(d) }))}" title="${esc(fmtFull(d))}"><img decoding="async" ${thumbsSeen.has(thumb) ? 'src' : 'data-src'}="${esc(thumb)}"${it.w ? ` width="${it.w}" height="${it.h}"` : ''} alt=""></button>
+      <button type="button" class="tile-open" aria-label="${esc(t('tile.view', { time: fmtFull(d) }))}" title="${esc(fmtFull(d))}"><img decoding="async" ${thumbsSeen.has(thumb) ? 'src' : 'data-src'}="${esc(thumb)}"${it.w ? ` width="${it.w}" height="${it.h}"` : ''} alt="${esc(picAlt(d))}"></button>
       <figcaption class="tile-cap">
         <time datetime="${esc(it.time)}">${list ? fmtFull(d) : fmtTile(d)}</time>
         ${list ? `<span class="name" title="${name}">${name}</span><span class="size">${it.w ? `<span class="dims">${it.w}×${it.h} · </span>` : ''}${fmtSize(it.size)}</span>` : ''}
@@ -1275,6 +1280,7 @@
     const nextTime = fmtHM(d), prevRoll = rolls.get(el.nowTime), prevTime = prevRoll ? prevRoll.val : el.nowTime.textContent;
     el.nowTime.dateTime = shown.time;
     el.nowTime.title = fmtFull(d);
+    el.nowImg.alt = picAlt(d);
     if (arrived && !wasHidden && prevTime && prevTime !== nextTime) rollText(el.nowTime, prevTime, nextTime, 1);
     else if (!(prevRoll && prevRoll.val === nextTime && !wasHidden)) { prevRoll?.stop(); el.nowTime.textContent = nextTime; }
     el.nowAgo.dataset.ago = shown.time;
@@ -2111,6 +2117,7 @@
     i18n.set(i18n.lang === 'zh' ? 'en' : 'zh');
     i18n.apply();
     renderBoard();
+    if (el.nowTime.dateTime) el.nowImg.alt = picAlt(new Date(el.nowTime.dateTime));
     renderReel();
     // A skeleton or an error has nothing to relabel yet; the next load renders in the new language.
     if (el.gallery.matches('.skeleton') || el.gallery.querySelector('.load-error')) renderControls(); else render();
@@ -2606,7 +2613,7 @@
     }
     // Show the image already on the page at once, then swap in the sharp one when it is decoded.
     img.src = from && from.currentSrc ? from.currentSrc : boardURL(`/thumb/${enc(it.name)}`);
-    img.alt = fmtFull(new Date(it.time));
+    img.alt = picAlt(new Date(it.time));
     fitImage();
     if (opening) {
       if (!flip(visibleRect(from)) && !reduced()) {
