@@ -79,6 +79,15 @@ curl "http://localhost:8080/api/v1/latest?limit=5"
 - Linux systemd 部署见下方「Linux systemd 部署」；备份与恢复见下方「备份与恢复」；反向代理配置说明见 [deploy/nginx/README.md](./deploy/nginx/README.md)。
 - 部署到公网时，应配置 HTTPS 反向代理并根据实际网络设置 `trusted_proxies`；妥善保护管理员密码和 Cookie。
 
+### 搜索引擎收录
+
+- 首页、公开画板页和 `/docs` 会由服务端输出 `<title>`、`<meta name="description">`、`<link rel="canonical">`、Open Graph / Twitter 分享卡片以及 JSON-LD 结构化数据。
+- 应用内置生成 `/robots.txt` 与 `/sitemap.xml`（仅包含首页、`/docs` 及多画板时的公开画板地址）。
+- 管理后台（`/admin`）、JSON API（`/api/*`）、下载接口（`/download/*`）以及健康检查端点默认附带 `X-Robots-Tag: noindex`，不会被搜索引擎收录。
+- 隐藏画板会自动输出 `noindex` 且不会出现在 `/sitemap.xml` 中。
+- 站点绑定多个域名或可通过裸 IP 访问时，建议在 `config.yaml` 中配置 `seo.base_url`（例如 `https://viewer.example.com`），以固定 canonical、分享卡片和 sitemap 中的绝对地址。
+- 若完全不希望站点被搜索引擎抓取和收录，可在 `config.yaml` 中设置 `seo.noindex: true`（`/robots.txt` 将禁止抓取，`/sitemap.xml` 返回 404，所有响应附加 `X-Robots-Tag: noindex, nofollow`）。
+
 ### Linux systemd 部署
 
 从 release 安装。脚本会自行下载 release、校验 SHA-256，并安装或升级 systemd 服务：
