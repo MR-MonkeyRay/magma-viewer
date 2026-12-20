@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func TestRobotsTagHeader(t *testing.T) {
 	srv, _ := newSEOTestServer(t, config.SEO{})
 	h := srv.Handler()
 
-	for _, target := range []string{"/api/images", "/admin", "/admin.html", "/admin/", "/download/x", "/healthz", "/readyz"} {
+	for _, target := range []string{"/api/images", "/admin", "/admin.html", "/admin.html/", "/admin/", "/download/x", "/healthz", "/readyz"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
 		if got := w.Header().Get("X-Robots-Tag"); got != "noindex" {
@@ -308,28 +309,59 @@ func TestPageHeadSEO(t *testing.T) {
 		t.Fatalf("gzip content mismatch: err=%v", err)
 	}
 
-	// Unknown board: noindex, no canonical, no JSON-LD.
+	// Unknown board: noindex in HTML and X-Robots-Tag header, no canonical, no JSON-LD.
 	w = req("/?board=nope", "example.com")
 	body = w.Body.String()
 	if !strings.Contains(body, `<meta name="robots" content="noindex">`) {
 		t.Fatalf("unknown board should be noindex")
 	}
+	if got := w.Header().Get("X-Robots-Tag"); got != "noindex" {
+		t.Fatalf("unknown board X-Robots-Tag = %q, want noindex", got)
+	}
 	if strings.Contains(body, `rel="canonical"`) || strings.Contains(body, `application/ld+json`) {
 		t.Fatalf("unknown board must not have canonical or JSON-LD")
 	}
 
-	// Hidden board: noindex, board name in <title>, no canonical.
+	// Hidden board: noindex in HTML, X-Robots-Tag header (GET/HEAD/304), board name in <title>, no canonical.
 	hid := createBoard(t, boards, "Hidden Studio", true)
 	w = req("/?board="+hid.ID, "example.com")
 	body = w.Body.String()
 	if !strings.Contains(body, `<meta name="robots" content="noindex">`) {
 		t.Fatalf("hidden board should be noindex")
 	}
+	if got := w.Header().Get("X-Robots-Tag"); got != "noindex" {
+		t.Fatalf("hidden board X-Robots-Tag = %q, want noindex", got)
+	}
+	if r304 := req("/?board="+hid.ID, "example.com", "If-None-Match", w.Header().Get("ETag")); r304.Code != http.StatusNotModified || r304.Header().Get("X-Robots-Tag") != "noindex" {
+		t.Fatalf("hidden board 304: code=%d robots=%q", r304.Code, r304.Header().Get("X-Robots-Tag"))
+	}
+	rHead := httptest.NewRequest(http.MethodHead, "/?board="+hid.ID, nil)
+	rHead.Host = "example.com"
+	wHead := httptest.NewRecorder()
+	h.ServeHTTP(wHead, rHead)
+	if wHead.Code != http.StatusOK || wHead.Header().Get("X-Robots-Tag") != "noindex" {
+		t.Fatalf("hidden board HEAD: code=%d robots=%q", wHead.Code, wHead.Header().Get("X-Robots-Tag"))
+	}
 	if !strings.Contains(body, "<title>Hidden Studio · "+siteName+"</title>") {
 		t.Fatalf("hidden board title missing:\n%s", body)
 	}
 	if strings.Contains(body, `rel="canonical"`) {
 		t.Fatalf("hidden board must not have canonical")
+	}
+
+	// Hidden board image/thumb/preview endpoints also carry X-Robots-Tag: noindex.
+	hidRT, _, err := boards.Resolve(hid.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hidRT.Store.Dir(), "secret.png"), []byte("img"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, imgPath := range []string{"/img/secret.png?board=" + hid.ID, "/thumb/secret.png?board=" + hid.ID, "/preview/secret.png?board=" + hid.ID} {
+		wImg := req(imgPath, "example.com")
+		if got := wImg.Header().Get("X-Robots-Tag"); got != "noindex" {
+			t.Errorf("%s: X-Robots-Tag = %q, want noindex", imgPath, got)
+		}
 	}
 
 	// Two public boards: explicit board gets canonical with ?board=.

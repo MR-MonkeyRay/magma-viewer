@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -219,8 +220,9 @@ type pageMeta struct {
 }
 
 func (s *Server) renderPage(r *http.Request, p string, base asset) asset {
-	head := renderHead(s.pageMeta(r, p))
-	key := p + "\x00" + head
+	m := s.pageMeta(r, p)
+	head := renderHead(m)
+	key := p + "\x00" + m.Robots + "\x00" + head
 
 	s.pages.mu.Lock()
 	if cached, ok := s.pages.m[key]; ok {
@@ -234,6 +236,7 @@ func (s *Server) renderPage(r *http.Request, p string, base asset) asset {
 	buf = append(buf, head...)
 	buf = append(buf, base.post...)
 	rendered := newAsset(p, buf)
+	rendered.robots = m.Robots
 
 	s.pages.mu.Lock()
 	if s.pages.m == nil || len(s.pages.m) >= 64 {
@@ -401,11 +404,9 @@ func (s *Server) robotsTag(h http.Handler) http.Handler {
 }
 
 func isNoIndexPath(p string) bool {
-	return strings.HasPrefix(p, "/api/") ||
-		strings.HasPrefix(p, "/download/") ||
-		p == "/healthz" ||
-		p == "/readyz" ||
-		p == "/admin" ||
-		p == "/admin.html" ||
-		strings.HasPrefix(p, "/admin/")
+	clean := path.Clean("/" + p)
+	return clean == "/api" || strings.HasPrefix(clean, "/api/") ||
+		clean == "/download" || strings.HasPrefix(clean, "/download/") ||
+		clean == "/healthz" || clean == "/readyz" ||
+		clean == "/admin" || clean == "/admin.html" || strings.HasPrefix(clean, "/admin/")
 }

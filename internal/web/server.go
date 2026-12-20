@@ -696,9 +696,12 @@ func (s *Server) imageCache(st *store.Store, name string) string {
 }
 
 func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
-	rt, _, ok := s.resolveBoard(w, r, true)
+	rt, b, ok := s.resolveBoard(w, r, true)
 	if !ok {
 		return
+	}
+	if b.Hidden && !s.noIndex() {
+		w.Header().Set("X-Robots-Tag", "noindex")
 	}
 	name := r.PathValue("name")
 	path, err := rt.Store.Path(name)
@@ -711,9 +714,12 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleThumb(size store.Size) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		rt, _, ok := s.resolveBoard(w, r, true)
+		rt, b, ok := s.resolveBoard(w, r, true)
 		if !ok {
 			return
+		}
+		if b.Hidden && !s.noIndex() {
+			w.Header().Set("X-Robots-Tag", "noindex")
 		}
 		name := r.PathValue("name")
 		path, err := rt.Store.Thumb(name, size)

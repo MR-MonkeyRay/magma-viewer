@@ -24,6 +24,7 @@ type asset struct {
 	tag          string // content hash, also the ?v= of links to this file
 	etag, gzEtag string
 	pre, post    []byte // non-nil for pages with an injectable SEO head block
+	robots       string // optional X-Robots-Tag for dynamically rendered pages
 }
 
 var compressible = map[string]bool{".html": true, ".js": true, ".css": true, ".svg": true, ".json": true, ".txt": true}
@@ -131,6 +132,9 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request, a asset) {
 	h := w.Header()
+	if a.robots != "" && h.Get("X-Robots-Tag") == "" {
+		h.Set("X-Robots-Tag", a.robots)
+	}
 	h.Set("Content-Type", a.ctype)
 	if v := r.URL.Query().Get("v"); v != "" && v == a.tag {
 		h.Set("Cache-Control", immutable)
