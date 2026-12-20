@@ -61,6 +61,11 @@ type Server struct {
 		code    int
 		body    map[string]any
 	}
+	pages struct {
+		mu    sync.Mutex
+		m     map[string]asset
+		order []string
+	}
 
 	// Version is the release shown in the page footer.
 	Version string
@@ -80,8 +85,11 @@ func (s *Server) invalidateOverview() {
 	s.adminOverview.mu.Unlock()
 }
 
-// Go's built-in table lacks woff2, and slim images ship no /etc/mime.types.
-func init() { _ = mime.AddExtensionType(".woff2", "font/woff2") }
+// Go's built-in table lacks woff2 and ico, and slim images ship no /etc/mime.types.
+func init() {
+	_ = mime.AddExtensionType(".woff2", "font/woff2")
+	_ = mime.AddExtensionType(".ico", "image/x-icon")
+}
 
 func New(cfg *config.Config, boards *board.Manager, creds *fetcher.Credentials, ns *notice.Store, static fs.FS) *Server {
 	a := newAuth(cfg.Admin.Username, cfg.Admin.Password, cfg.Admin.SessionSecret, cfg.Admin.SessionTTL)
@@ -116,6 +124,8 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
 	mux.HandleFunc("GET /readyz", s.handleReady)
+	mux.HandleFunc("GET /robots.txt", s.handleRobots)
+	mux.HandleFunc("GET /sitemap.xml", s.handleSitemap)
 
 	mux.HandleFunc("GET /api/boards", s.handleBoards)
 	mux.HandleFunc("GET /api/admin/overview", s.adminOnly(s.handleAdminOverview))
@@ -166,7 +176,7 @@ func (s *Server) Handler() http.Handler {
 	// still lets a sibling subdomain post with the session cookie.
 	cop := http.NewCrossOriginProtection()
 	cop.SetDenyHandler(http.HandlerFunc(denyCrossOrigin))
-	return logRequests(securityHeaders(gzipAPI(cop.Handler(mux))))
+	return logRequests(securityHeaders(s.robotsTag(gzipAPI(cop.Handler(mux)))))
 }
 
 func denyCrossOrigin(w http.ResponseWriter, _ *http.Request) {
@@ -687,9 +697,12 @@ func (s *Server) imageCache(st *store.Store, name string) string {
 }
 
 func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
-	rt, _, ok := s.resolveBoard(w, r, true)
+	rt, b, ok := s.resolveBoard(w, r, true)
 	if !ok {
 		return
+	}
+	if b.Hidden && !s.noIndex() {
+		w.Header().Set("X-Robots-Tag", "noindex")
 	}
 	name := r.PathValue("name")
 	path, err := rt.Store.Path(name)
@@ -702,9 +715,12 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleThumb(size store.Size) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		rt, _, ok := s.resolveBoard(w, r, true)
+		rt, b, ok := s.resolveBoard(w, r, true)
 		if !ok {
 			return
+		}
+		if b.Hidden && !s.noIndex() {
+			w.Header().Set("X-Robots-Tag", "noindex")
 		}
 		name := r.PathValue("name")
 		path, err := rt.Store.Thumb(name, size)

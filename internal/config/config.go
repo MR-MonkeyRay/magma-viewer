@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ type Config struct {
 	Schedule       string   `yaml:"schedule"`
 	Storage        Storage  `yaml:"storage"`
 	Notify         Notify   `yaml:"notify"`
+	SEO            SEO      `yaml:"seo"`
 
 	proxies []netip.Prefix
 }
@@ -54,6 +56,15 @@ type Magma struct {
 type Notify struct {
 	Webhook string `yaml:"webhook"` // POST target; empty disables alerts
 	Format  string `yaml:"format"`  // "json" (default) or "text"
+}
+
+// SEO configures search engine indexing and public URL generation.
+type SEO struct {
+	// BaseURL is the public origin (scheme and host) used for canonical links,
+	// social cards, robots.txt, and sitemap.xml. Empty derives it from requests.
+	BaseURL string `yaml:"base_url"`
+	// NoIndex instructs search engines not to crawl or index the site.
+	NoIndex bool `yaml:"noindex"`
 }
 
 type Storage struct {
@@ -132,6 +143,16 @@ func (c *Config) validate() error {
 	if c.Notify.Format != "json" && c.Notify.Format != "text" {
 		errs = append(errs, fmt.Errorf("notify.format must be json or text, not %q", c.Notify.Format))
 	}
+	if b := c.SEO.BaseURL; b != "" {
+		u, err := url.Parse(b)
+		if err != nil || strings.TrimSpace(b) != b || (u.Scheme != "http" && u.Scheme != "https") ||
+			u.Opaque != "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+			strings.Contains(b, "#") || (u.Path != "" && u.Path != "/") || !validOriginHost(u.Host) {
+			errs = append(errs, errors.New("seo.base_url must be an http:// or https:// origin such as https://viewer.example.com"))
+		} else {
+			c.SEO.BaseURL = u.Scheme + "://" + u.Host
+		}
+	}
 	for _, p := range c.TrustedProxies {
 		prefix, err := netip.ParsePrefix(p)
 		if err != nil {
@@ -157,4 +178,76 @@ func (c *Config) TrustedProxyPrefixes() []netip.Prefix {
 		return nil
 	}
 	return append([]netip.Prefix{}, c.proxies...)
+}
+
+func validOriginHost(host string) bool {
+	if host == "" || strings.HasSuffix(host, ":") || strings.Contains(host, "%") {
+		return false
+	}
+	var hostname, port string
+	if strings.HasPrefix(host, "[") {
+		if strings.HasSuffix(host, "]") {
+			hostname = host[1 : len(host)-1]
+		} else {
+			var err error
+			hostname, port, err = net.SplitHostPort(host)
+			if err != nil || port == "" {
+				return false
+			}
+		}
+		addr, err := netip.ParseAddr(hostname)
+		if err != nil || !addr.Is6() || addr.Zone() != "" {
+			return false
+		}
+	} else {
+		if strings.Contains(host, ":") {
+			var err error
+			hostname, port, err = net.SplitHostPort(host)
+			if err != nil || port == "" {
+				return false
+			}
+		} else {
+			hostname = host
+		}
+		if hostname == "" {
+			return false
+		}
+		if addr, err := netip.ParseAddr(hostname); err == nil {
+			if !addr.Is4() || addr.Zone() != "" {
+				return false
+			}
+		} else if !validDNSName(hostname) {
+			return false
+		}
+	}
+	if port != "" {
+		for i := 0; i < len(port); i++ {
+			if port[i] < '0' || port[i] > '9' {
+				return false
+			}
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return false
+		}
+	}
+	return true
+}
+
+func validDNSName(name string) bool {
+	if len(name) == 0 || len(name) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }

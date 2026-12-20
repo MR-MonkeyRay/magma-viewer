@@ -131,3 +131,55 @@ func TestNotifyConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestSEOConfig(t *testing.T) {
+	c, err := load(t, minimal+`seo: {base_url: "https://a.example/", noindex: true}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SEO.BaseURL != "https://a.example" || !c.SEO.NoIndex {
+		t.Fatalf("seo config: %+v", c.SEO)
+	}
+
+	for name, tc := range map[string]struct {
+		in, want string
+	}{
+		"http with port":   {"http://host.example:8080", "http://host.example:8080"},
+		"ipv6 with port":   {"https://[::1]:8443/", "https://[::1]:8443"},
+		"ipv4":             {"http://127.0.0.1/", "http://127.0.0.1"},
+		"uppercase scheme": {"HTTPS://a.example", "https://a.example"},
+	} {
+		got, err := load(t, minimal+`seo: {base_url: "`+tc.in+`"}`)
+		if err != nil {
+			t.Errorf("%s: rejected: %v", name, err)
+			continue
+		}
+		if got.SEO.BaseURL != tc.want {
+			t.Errorf("%s: base_url = %q, want %q", name, got.SEO.BaseURL, tc.want)
+		}
+	}
+
+	for name, yaml := range map[string]string{
+		"non-http":           minimal + `seo: {base_url: "ftp://x"}`,
+		"with path":          minimal + `seo: {base_url: "https://x/sub"}`,
+		"with query":         minimal + `seo: {base_url: "https://x/?q=1"}`,
+		"bare query":         minimal + `seo: {base_url: "https://x/?"}`,
+		"with fragment":      minimal + `seo: {base_url: "https://x/#f"}`,
+		"bare fragment":      minimal + `seo: {base_url: "https://x/#"}`,
+		"with userinfo":      minimal + `seo: {base_url: "https://u@x"}`,
+		"empty host":         minimal + `seo: {base_url: "https://"}`,
+		"empty host port":    minimal + `seo: {base_url: "https://:8080"}`,
+		"trailing colon":     minimal + `seo: {base_url: "https://x:"}`,
+		"port zero":          minimal + `seo: {base_url: "https://x:0"}`,
+		"port overflow":      minimal + `seo: {base_url: "https://x:99999"}`,
+		"ipv6 zone":          minimal + `seo: {base_url: "https://[fe80::1%25en0]"}`,
+		"opaque url":         minimal + `seo: {base_url: "https:example.com"}`,
+		"invalid host chars": minimal + `seo: {base_url: 'https://a"b<c>'}`,
+		"whitespace":         minimal + `seo: {base_url: " https://a.example "}`,
+		"not a url":          minimal + `seo: {base_url: "notaurl"}`,
+	} {
+		if _, err := load(t, yaml); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

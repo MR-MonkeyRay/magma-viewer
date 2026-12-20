@@ -23,6 +23,8 @@ type asset struct {
 	body, gz     []byte // gz is nil when compression does not pay off
 	tag          string // content hash, also the ?v= of links to this file
 	etag, gzEtag string
+	pre, post    []byte // non-nil for pages with an injectable SEO head block
+	robots       string // optional X-Robots-Tag for dynamically rendered pages
 }
 
 var compressible = map[string]bool{".html": true, ".js": true, ".css": true, ".svg": true, ".json": true, ".txt": true}
@@ -52,7 +54,17 @@ func loadAssets(static fs.FS) (map[string]asset, error) {
 	// browser TTL, say) that keeps the plain URLs for hours.
 	for _, p := range []string{"index.html", "admin.html", "docs.html"} {
 		if page, ok := assets[p]; ok {
-			assets[p] = newAsset(p, versionAssetLinks(page.body, assets))
+			a := newAsset(p, versionAssetLinks(page.body, assets))
+			if p == "index.html" || p == "docs.html" {
+				if start := bytes.Index(a.body, seoMarkerStart); start >= 0 {
+					if relEnd := bytes.Index(a.body[start+len(seoMarkerStart):], seoMarkerEnd); relEnd >= 0 {
+						end := start + len(seoMarkerStart) + relEnd
+						a.pre = bytes.Clone(a.body[:start])
+						a.post = bytes.Clone(a.body[end+len(seoMarkerEnd):])
+					}
+				}
+			}
+			assets[p] = a
 		}
 	}
 	return assets, nil
@@ -70,6 +82,10 @@ func versionAssetLinks(body []byte, assets map[string]asset) []byte {
 }
 
 func newAsset(p string, body []byte) asset {
+	return newAssetLevel(p, body, gzip.BestCompression)
+}
+
+func newAssetLevel(p string, body []byte, level int) asset {
 	sum := sha256.Sum256(body)
 	tag := hex.EncodeToString(sum[:8])
 	ext := path.Ext(p)
@@ -89,7 +105,7 @@ func newAsset(p string, body []byte) asset {
 	}
 	if compressible[ext] {
 		var buf bytes.Buffer
-		zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+		zw, _ := gzip.NewWriterLevel(&buf, level)
 		zw.Write(body)
 		zw.Close()
 		if buf.Len() < len(body) {
@@ -112,7 +128,17 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if a.pre != nil {
+		a = s.renderPage(r, p, a)
+	}
+	s.serveAsset(w, r, a)
+}
+
+func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request, a asset) {
 	h := w.Header()
+	if a.robots != "" && h.Get("X-Robots-Tag") == "" {
+		h.Set("X-Robots-Tag", a.robots)
+	}
 	h.Set("Content-Type", a.ctype)
 	if v := r.URL.Query().Get("v"); v != "" && v == a.tag {
 		h.Set("Cache-Control", immutable)
