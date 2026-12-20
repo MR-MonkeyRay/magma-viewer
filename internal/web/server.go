@@ -166,7 +166,7 @@ func (s *Server) Handler() http.Handler {
 	// still lets a sibling subdomain post with the session cookie.
 	cop := http.NewCrossOriginProtection()
 	cop.SetDenyHandler(http.HandlerFunc(denyCrossOrigin))
-	return logRequests(securityHeaders(gzipAPI(cop.Handler(mux))))
+	return logRequests(securityHeaders(s.robotsTag(gzipAPI(cop.Handler(mux)))))
 }
 
 func denyCrossOrigin(w http.ResponseWriter, _ *http.Request) {
