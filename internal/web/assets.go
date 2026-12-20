@@ -82,6 +82,10 @@ func versionAssetLinks(body []byte, assets map[string]asset) []byte {
 }
 
 func newAsset(p string, body []byte) asset {
+	return newAssetLevel(p, body, gzip.BestCompression)
+}
+
+func newAssetLevel(p string, body []byte, level int) asset {
 	sum := sha256.Sum256(body)
 	tag := hex.EncodeToString(sum[:8])
 	ext := path.Ext(p)
@@ -101,7 +105,7 @@ func newAsset(p string, body []byte) asset {
 	}
 	if compressible[ext] {
 		var buf bytes.Buffer
-		zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+		zw, _ := gzip.NewWriterLevel(&buf, level)
 		zw.Write(body)
 		zw.Close()
 		if buf.Len() < len(body) {

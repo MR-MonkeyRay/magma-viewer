@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -219,6 +220,8 @@ type pageMeta struct {
 	LD          any
 }
 
+const maxPageCache = 64
+
 func (s *Server) renderPage(r *http.Request, p string, base asset) asset {
 	m := s.pageMeta(r, p)
 	head := renderHead(m)
@@ -235,14 +238,23 @@ func (s *Server) renderPage(r *http.Request, p string, base asset) asset {
 	buf = append(buf, base.pre...)
 	buf = append(buf, head...)
 	buf = append(buf, base.post...)
-	rendered := newAsset(p, buf)
+	rendered := newAssetLevel(p, buf, gzip.DefaultCompression)
 	rendered.robots = m.Robots
 
 	s.pages.mu.Lock()
-	if s.pages.m == nil || len(s.pages.m) >= 64 {
-		s.pages.m = make(map[string]asset)
+	if s.pages.m == nil {
+		s.pages.m = make(map[string]asset, maxPageCache)
 	}
-	s.pages.m[key] = rendered
+	if _, exists := s.pages.m[key]; !exists {
+		if len(s.pages.order) >= maxPageCache {
+			oldest := s.pages.order[0]
+			copy(s.pages.order, s.pages.order[1:])
+			s.pages.order = s.pages.order[:len(s.pages.order)-1]
+			delete(s.pages.m, oldest)
+		}
+		s.pages.m[key] = rendered
+		s.pages.order = append(s.pages.order, key)
+	}
 	s.pages.mu.Unlock()
 	return rendered
 }

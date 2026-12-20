@@ -5,12 +5,14 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -428,5 +430,123 @@ func TestFavicon(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
 	if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/favicon.svg" {
 		t.Fatalf("/favicon.ico: code=%d location=%q", w.Code, w.Header().Get("Location"))
+	}
+}
+
+func TestPageCacheEvictionAndConcurrency(t *testing.T) {
+	srv, _ := newSEOPageServer(t, config.SEO{})
+	h := srv.Handler()
+
+	// 70 distinct hosts keep cache bounded at <= 64 via FIFO eviction without flushing.
+	for i := 0; i < 70; i++ {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Host = fmt.Sprintf("host-%d.example", i)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), fmt.Sprintf(`href="http://host-%d.example/"`, i)) {
+			t.Fatalf("host %d failed: code=%d", i, w.Code)
+		}
+	}
+	srv.pages.mu.Lock()
+	mLen, oLen := len(srv.pages.m), len(srv.pages.order)
+	srv.pages.mu.Unlock()
+	if mLen != maxPageCache || oLen != maxPageCache {
+		t.Fatalf("cache sizes: map=%d order=%d, want %d", mLen, oLen, maxPageCache)
+	}
+
+	// Concurrent renders stay race-free and keep cache bounded.
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				r := httptest.NewRequest(http.MethodGet, "/", nil)
+				r.Host = fmt.Sprintf("worker-%d-%d.example", id, i%10)
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				if w.Code != http.StatusOK {
+					t.Errorf("concurrent render status = %d", w.Code)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	srv.pages.mu.Lock()
+	mLen, oLen = len(srv.pages.m), len(srv.pages.order)
+	srv.pages.mu.Unlock()
+	if mLen > maxPageCache || mLen != oLen {
+		t.Fatalf("post-concurrency cache invariant violated: map=%d order=%d", mLen, oLen)
+	}
+}
+
+func TestPageHeadSEOEdgeCases(t *testing.T) {
+	// Single public board: explicit ?board=<id> and /index.html both canonicalize to /.
+	srv, boards := newSEOPageServer(t, config.SEO{})
+	h := srv.Handler()
+	for _, target := range []string{"/?board=" + boards.LegacyID(), "/index.html"} {
+		r := httptest.NewRequest(http.MethodGet, target, nil)
+		r.Host = "single.example"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if !strings.Contains(w.Body.String(), `<link rel="canonical" href="http://single.example/">`) {
+			t.Fatalf("%s did not canonicalize to /:\n%s", target, w.Body.String())
+		}
+	}
+
+	// Board with no images gets summary card, no og:image, and no ImageGallery.
+	empty := createBoard(t, boards, "Empty Board", false)
+	r := httptest.NewRequest(http.MethodGet, "/?board="+empty.ID, nil)
+	r.Host = "single.example"
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body := w.Body.String()
+	if !strings.Contains(body, `<meta name="twitter:card" content="summary">`) {
+		t.Fatalf("empty board should use summary twitter:card")
+	}
+	if strings.Contains(body, `property="og:image"`) || strings.Contains(body, `"ImageGallery"`) {
+		t.Fatalf("empty board should not emit og:image or ImageGallery")
+	}
+
+	// seo.noindex: / and /docs render noindex, nofollow with no canonical and no JSON-LD.
+	noIdxSrv, _ := newSEOPageServer(t, config.SEO{NoIndex: true})
+	noIdxH := noIdxSrv.Handler()
+	for _, target := range []string{"/", "/docs"} {
+		r := httptest.NewRequest(http.MethodGet, target, nil)
+		r.Host = "private.example"
+		w := httptest.NewRecorder()
+		noIdxH.ServeHTTP(w, r)
+		b := w.Body.String()
+		if !strings.Contains(b, `<meta name="robots" content="noindex, nofollow">`) {
+			t.Fatalf("noindex %s missing robots meta", target)
+		}
+		if strings.Contains(b, `rel="canonical"`) || strings.Contains(b, `application/ld+json`) {
+			t.Fatalf("noindex %s must not emit canonical or JSON-LD", target)
+		}
+	}
+
+	// Nil-field Server does not panic on SEO routes.
+	assets, err := loadAssets(os.DirFS("../../web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nilH := (&Server{assets: assets}).Handler()
+	for _, tc := range []struct {
+		target string
+		want   int
+	}{
+		{"/", http.StatusOK},
+		{"/docs", http.StatusOK},
+		{"/robots.txt", http.StatusOK},
+		{"/sitemap.xml", http.StatusNotFound},
+		{"/favicon.ico", http.StatusMovedPermanently},
+	} {
+		r := httptest.NewRequest(http.MethodGet, tc.target, nil)
+		r.Host = "nil.example"
+		w := httptest.NewRecorder()
+		nilH.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("nil server %s: code=%d, want %d", tc.target, w.Code, tc.want)
+		}
 	}
 }
