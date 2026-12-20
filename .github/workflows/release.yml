@@ -26,6 +26,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Inspect version and release
@@ -89,6 +90,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up module Go toolchain
@@ -99,6 +101,12 @@ jobs:
 
       - name: Package both Linux architectures
         run: bash build/package.sh
+
+      # Release notes list the commit titles since the previous release, grouped by type; pull requests are not shown.
+      - name: Write release notes from the commits since the last release
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: go run ./build/releasenotes -tag "$RELEASE_TAG" -o dist/RELEASE_NOTES.md
 
       - name: Save release assets for isolated publication
         uses: actions/upload-artifact@v7
@@ -112,6 +120,7 @@ jobs:
             dist/SHA256SUMS
             dist/install.sh
             dist/VERSION
+            dist/RELEASE_NOTES.md
 
   publish:
     needs: [prepare, package]
@@ -146,6 +155,8 @@ jobs:
             for (const name of assets) {
               if (!fs.statSync(`dist/${name}`).size) throw new Error(`Empty release asset: ${name}`);
             }
+            const body = fs.readFileSync('dist/RELEASE_NOTES.md', 'utf8');
+            if (!body.trim()) throw new Error('Empty release notes');
             let release;
             try {
               release = (await github.rest.repos.getReleaseByTag({...context.repo, tag})).data;
@@ -176,13 +187,10 @@ jobs:
               await github.rest.git.createRef({...context.repo, ref: `refs/tags/${tag}`, sha: context.sha});
             }
             const prerelease = version.split('+')[0].includes('-');
-            const notes = (await github.rest.repos.generateReleaseNotes({
-              ...context.repo, tag_name: tag, target_commitish: context.sha,
-            })).data;
             if (!release) {
               release = (await github.rest.repos.createRelease({
                 ...context.repo, tag_name: tag, target_commitish: context.sha,
-                name: notes.name, body: notes.body, draft: true, prerelease,
+                name: tag, body, draft: true, prerelease,
               })).data;
             }
             // Keep incomplete uploads private. A failed run leaves a draft and
@@ -204,7 +212,7 @@ jobs:
             }
             await github.rest.repos.updateRelease({
               ...context.repo, release_id: release.id, draft: false, prerelease,
-              name: notes.name, body: notes.body,
+              name: tag, body,
               // GitHub's semantic-version selection avoids making an older
               // manually retried release the latest stable installer target.
               make_latest: prerelease ? 'false' : 'legacy',
