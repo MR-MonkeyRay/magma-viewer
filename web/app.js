@@ -176,6 +176,7 @@
     el.currentBoard.textContent = board ? board.name : '';
     el.currentBoard.hidden = !board || !el.boardSwitch.hidden; // the switch already names it
     document.title = board ? `${board.name} · ${t('app.title')}` : t('app.title');
+    $('#page-title').textContent = board ? board.name : t('app.title');
     // Without a board there is nothing to archive; an href of "#" plus the download attribute would save the page itself.
     const all = $('#download-all');
     if (board) { all.setAttribute('href', boardURL('/download/all')); all.removeAttribute('aria-disabled'); }
