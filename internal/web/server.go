@@ -61,6 +61,10 @@ type Server struct {
 		code    int
 		body    map[string]any
 	}
+	pages struct {
+		mu sync.Mutex
+		m  map[string]asset
+	}
 
 	// Version is the release shown in the page footer.
 	Version string

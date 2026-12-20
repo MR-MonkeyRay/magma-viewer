@@ -1,9 +1,13 @@
 package web
 
 import (
+	"compress/gzip"
+	"encoding/json"
 	"encoding/xml"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -144,5 +148,159 @@ func TestSitemapXML(t *testing.T) {
 	noIdxSrv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://viewer.example/sitemap.xml", nil))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("noindex status = %d, want 404", w.Code)
+	}
+}
+
+func newSEOPageServer(t *testing.T, seo config.SEO) (*Server, *board.Manager) {
+	t.Helper()
+	srv, boards := newSEOTestServer(t, seo)
+	assets, err := loadAssets(os.DirFS("../../web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.assets = assets
+	return srv, boards
+}
+
+func TestPageHeadSEO(t *testing.T) {
+	srv, boards := newSEOPageServer(t, config.SEO{})
+	h := srv.Handler()
+
+	req := func(target, host string, headers ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, target, nil)
+		r.Host = host
+		for i := 0; i+1 < len(headers); i += 2 {
+			r.Header.Set(headers[i], headers[i+1])
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	// Home page: canonical, og:image, twitter:card, valid JSON-LD, ETag 304, gzip.
+	w := req("/", "example.com")
+	if w.Code != http.StatusOK {
+		t.Fatalf("/: status = %d", w.Code)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, `<link rel="canonical" href="http://example.com/">`) {
+		t.Fatalf("missing home canonical:\n%s", body)
+	}
+	if !strings.Contains(body, `<meta property="og:image" content="http://example.com/preview/`) {
+		t.Fatalf("missing og:image preview:\n%s", body)
+	}
+	if !strings.Contains(body, `<meta name="twitter:card" content="summary_large_image">`) {
+		t.Fatalf("expected summary_large_image card")
+	}
+	if strings.Contains(body, "<!--seo-->") || strings.Contains(body, "<!--/seo-->") {
+		t.Fatalf("rendered page should not retain seo markers")
+	}
+
+	const ldPrefix = `<script type="application/ld+json">`
+	start := strings.Index(body, ldPrefix)
+	if start < 0 {
+		t.Fatal("missing JSON-LD script block")
+	}
+	rest := body[start+len(ldPrefix):]
+	end := strings.Index(rest, `</script>`)
+	if end < 0 {
+		t.Fatal("unterminated JSON-LD script block")
+	}
+	var ld map[string]any
+	if err := json.Unmarshal([]byte(rest[:end]), &ld); err != nil {
+		t.Fatalf("invalid JSON-LD: %v\n%s", err, rest[:end])
+	}
+	if ld["@context"] != "https://schema.org" {
+		t.Fatalf("unexpected @context: %v", ld["@context"])
+	}
+	graph, ok := ld["@graph"].([]any)
+	if !ok || len(graph) != 2 {
+		t.Fatalf("expected WebSite + ImageGallery in @graph, got %#v", ld["@graph"])
+	}
+
+	// ETag revalidation gives 304.
+	etag := w.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag")
+	}
+	if r304 := req("/", "example.com", "If-None-Match", etag); r304.Code != http.StatusNotModified {
+		t.Fatalf("revalidation status = %d, want 304", r304.Code)
+	}
+
+	// Gzip response compresses and decompresses back to the same HTML.
+	gzW := req("/", "example.com", "Accept-Encoding", "gzip")
+	if gzW.Code != http.StatusOK || gzW.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("gzip: code=%d encoding=%q", gzW.Code, gzW.Header().Get("Content-Encoding"))
+	}
+	zr, err := gzip.NewReader(gzW.Body)
+	if err != nil {
+		t.Fatalf("gzip reader: %v", err)
+	}
+	unzipped, err := io.ReadAll(zr)
+	zr.Close()
+	if err != nil || string(unzipped) != body {
+		t.Fatalf("gzip content mismatch: err=%v", err)
+	}
+
+	// Unknown board: noindex, no canonical, no JSON-LD.
+	w = req("/?board=nope", "example.com")
+	body = w.Body.String()
+	if !strings.Contains(body, `<meta name="robots" content="noindex">`) {
+		t.Fatalf("unknown board should be noindex")
+	}
+	if strings.Contains(body, `rel="canonical"`) || strings.Contains(body, `application/ld+json`) {
+		t.Fatalf("unknown board must not have canonical or JSON-LD")
+	}
+
+	// Hidden board: noindex, board name in <title>, no canonical.
+	hid := createBoard(t, boards, "Hidden Studio", true)
+	w = req("/?board="+hid.ID, "example.com")
+	body = w.Body.String()
+	if !strings.Contains(body, `<meta name="robots" content="noindex">`) {
+		t.Fatalf("hidden board should be noindex")
+	}
+	if !strings.Contains(body, "<title>Hidden Studio · "+siteName+"</title>") {
+		t.Fatalf("hidden board title missing:\n%s", body)
+	}
+	if strings.Contains(body, `rel="canonical"`) {
+		t.Fatalf("hidden board must not have canonical")
+	}
+
+	// Two public boards: explicit board gets canonical with ?board=.
+	pub2 := createBoard(t, boards, "Canvas Two", false)
+	w = req("/?board="+pub2.ID+"&utm=1", "example.com")
+	body = w.Body.String()
+	wantCanon := `<link rel="canonical" href="http://example.com/?board=` + pub2.ID + `">`
+	if !strings.Contains(body, wantCanon) {
+		t.Fatalf("multi-board canonical missing %q", wantCanon)
+	}
+
+	// Docs routes both canonicalize to /docs.
+	for _, p := range []string{"/docs", "/docs.html"} {
+		w = req(p, "example.com")
+		if !strings.Contains(w.Body.String(), `<link rel="canonical" href="http://example.com/docs">`) {
+			t.Fatalf("%s missing /docs canonical", p)
+		}
+	}
+
+	// Malicious Host header must be HTML-escaped.
+	evilHost := `evil.com"><script>alert(1)</script>`
+	w = req("/", evilHost)
+	body = w.Body.String()
+	if strings.Contains(body, `<script>alert(1)</script>`) {
+		t.Fatalf("unescaped script tag from Host header:\n%s", body)
+	}
+	if !strings.Contains(body, `evil.com&#34;&gt;&lt;script&gt;`) {
+		t.Fatalf("expected escaped host in canonical/OG tags")
+	}
+
+	// BaseURL overrides request Host.
+	baseSrv, _ := newSEOPageServer(t, config.SEO{BaseURL: "https://archive.example"})
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Host = "127.0.0.1:8080"
+	w = httptest.NewRecorder()
+	baseSrv.Handler().ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), `<link rel="canonical" href="https://archive.example/">`) {
+		t.Fatalf("BaseURL not reflected in canonical:\n%s", w.Body.String())
 	}
 }
