@@ -1,9 +1,12 @@
 package web
 
 import (
+	"encoding/xml"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 )
 
 func (s *Server) noIndex() bool {
@@ -38,6 +41,64 @@ func (s *Server) handleRobots(w http.ResponseWriter, r *http.Request) {
 		b.WriteString("/sitemap.xml\n")
 	}
 	_, _ = io.WriteString(w, b.String())
+}
+
+type sitemapURLSet struct {
+	XMLName xml.Name     `xml:"urlset"`
+	Xmlns   string       `xml:"xmlns,attr"`
+	URLs    []sitemapURL `xml:"url"`
+}
+
+type sitemapURL struct {
+	Loc     string `xml:"loc"`
+	LastMod string `xml:"lastmod,omitempty"`
+}
+
+func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
+	base := s.siteBase(r)
+	if s.noIndex() || base == "" || s.boards == nil {
+		http.NotFound(w, r)
+		return
+	}
+	public := s.boards.List(false)
+	var latest time.Time
+	for _, b := range public {
+		if b.Latest.After(latest) {
+			latest = b.Latest
+		}
+	}
+	urls := []sitemapURL{
+		{Loc: base + "/", LastMod: formatLastMod(latest)},
+		{Loc: base + "/docs"},
+	}
+	if len(public) > 1 {
+		for _, b := range public {
+			urls = append(urls, sitemapURL{
+				Loc:     base + "/?board=" + url.QueryEscape(b.ID),
+				LastMod: formatLastMod(b.Latest),
+			})
+		}
+	}
+	body, err := xml.MarshalIndent(sitemapURLSet{
+		Xmlns: "http://www.sitemaps.org/schemas/sitemap/0.9",
+		URLs:  urls,
+	}, "", "  ")
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	_, _ = io.WriteString(w, xml.Header)
+	_, _ = w.Write(body)
+	_, _ = io.WriteString(w, "\n")
+}
+
+func formatLastMod(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 // robotsTag marks non-public or non-page endpoints as noindex so search engines
