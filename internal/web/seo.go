@@ -1,13 +1,16 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"html"
-	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,24 +33,111 @@ func (s *Server) noIndex() bool {
 	return s.cfg != nil && s.cfg.SEO.NoIndex
 }
 
+func (s *Server) hasBaseURL() bool {
+	return s.cfg != nil && s.cfg.SEO.BaseURL != ""
+}
+
 func (s *Server) siteBase(r *http.Request) string {
-	if s.cfg != nil && s.cfg.SEO.BaseURL != "" {
+	if s.hasBaseURL() {
 		return s.cfg.SEO.BaseURL
 	}
-	if r.Host == "" || len(r.Host) > v1MaxHost {
+	if len(r.Host) == 0 || len(r.Host) > v1MaxHost || !validRequestHost(r.Host) {
 		return ""
 	}
-	if s.auth != nil && s.auth.isHTTPS(r) {
+	if r.TLS != nil || (s.auth != nil && s.auth.isHTTPS(r)) {
 		return "https://" + r.Host
 	}
 	return "http://" + r.Host
 }
 
-func (s *Server) handleRobots(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+func validRequestHost(host string) bool {
+	if host == "" || strings.HasSuffix(host, ":") || strings.Contains(host, "%") {
+		return false
+	}
+	var hostname, port string
+	if strings.HasPrefix(host, "[") {
+		if strings.HasSuffix(host, "]") {
+			hostname = host[1 : len(host)-1]
+		} else {
+			var err error
+			hostname, port, err = net.SplitHostPort(host)
+			if err != nil || port == "" {
+				return false
+			}
+		}
+		addr, err := netip.ParseAddr(hostname)
+		if err != nil || !addr.Is6() || addr.Zone() != "" {
+			return false
+		}
+	} else {
+		if strings.Contains(host, ":") {
+			var err error
+			hostname, port, err = net.SplitHostPort(host)
+			if err != nil || port == "" {
+				return false
+			}
+		} else {
+			hostname = host
+		}
+		if hostname == "" {
+			return false
+		}
+		if addr, err := netip.ParseAddr(hostname); err == nil {
+			if !addr.Is4() || addr.Zone() != "" {
+				return false
+			}
+		} else if !validDNSName(hostname) {
+			return false
+		}
+	}
+	if port != "" {
+		for i := 0; i < len(port); i++ {
+			if port[i] < '0' || port[i] > '9' {
+				return false
+			}
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return false
+		}
+	}
+	return true
+}
+
+func validDNSName(name string) bool {
+	if len(name) == 0 || len(name) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func writeSEOBytes(w http.ResponseWriter, r *http.Request, ctype string, body []byte, varyProto bool) {
+	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Cache-Control", "public, max-age=3600")
+	if varyProto {
+		w.Header().Add("Vary", "X-Forwarded-Proto")
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(body)
+	}
+}
+
+func (s *Server) handleRobots(w http.ResponseWriter, r *http.Request) {
 	if s.noIndex() {
-		_, _ = io.WriteString(w, "User-agent: *\nDisallow: /\n")
+		writeSEOBytes(w, r, "text/plain; charset=utf-8", []byte("User-agent: *\nDisallow: /\n"), false)
 		return
 	}
 	var b strings.Builder
@@ -57,7 +147,7 @@ func (s *Server) handleRobots(w http.ResponseWriter, r *http.Request) {
 		b.WriteString(base)
 		b.WriteString("/sitemap.xml\n")
 	}
-	_, _ = io.WriteString(w, b.String())
+	writeSEOBytes(w, r, "text/plain; charset=utf-8", []byte(b.String()), !s.hasBaseURL())
 }
 
 type sitemapURLSet struct {
@@ -104,11 +194,11 @@ func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
-	_, _ = io.WriteString(w, xml.Header)
-	_, _ = w.Write(body)
-	_, _ = io.WriteString(w, "\n")
+	var out bytes.Buffer
+	out.WriteString(xml.Header)
+	out.Write(body)
+	out.WriteByte('\n')
+	writeSEOBytes(w, r, "application/xml; charset=utf-8", out.Bytes(), !s.hasBaseURL())
 }
 
 func formatLastMod(t time.Time) string {

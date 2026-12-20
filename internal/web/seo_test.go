@@ -2,6 +2,7 @@ package web
 
 import (
 	"compress/gzip"
+	"crypto/tls"
 	"encoding/json"
 	"encoding/xml"
 	"io"
@@ -89,6 +90,57 @@ func TestRobotsTxt(t *testing.T) {
 	if w.Body.String() != wantNoIdx {
 		t.Fatalf("noindex body = %q, want %q", w.Body.String(), wantNoIdx)
 	}
+
+	// Malformed/CR-LF Host headers must not inject directives into robots.txt.
+	for _, badHost := range []string{"a.example\nDisallow: /", ":8080", "a:b:c", "evil.com:99999"} {
+		r = httptest.NewRequest(http.MethodGet, "http://viewer.example/robots.txt", nil)
+		r.Host = badHost
+		w = httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, r)
+		if got := w.Body.String(); got != "User-agent: *\nDisallow: /download/\n" {
+			t.Errorf("badHost %q: body = %q, want no Sitemap line", badHost, got)
+		}
+	}
+
+	// Trusted proxy X-Forwarded-Proto produces https Sitemap and Vary header; untrusted peer is ignored.
+	r = httptest.NewRequest(http.MethodGet, "http://viewer.example/robots.txt", nil)
+	r.RemoteAddr = "127.0.0.1:12345"
+	r.Header.Set("X-Forwarded-Proto", "https")
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), "Sitemap: https://viewer.example/sitemap.xml\n") {
+		t.Fatalf("trusted X-Forwarded-Proto missing https: %q", w.Body.String())
+	}
+	if !strings.Contains(w.Header().Get("Vary"), "X-Forwarded-Proto") {
+		t.Fatalf("expected Vary: X-Forwarded-Proto, got %q", w.Header().Get("Vary"))
+	}
+
+	r = httptest.NewRequest(http.MethodGet, "http://viewer.example/robots.txt", nil)
+	r.RemoteAddr = "203.0.113.10:12345"
+	r.Header.Set("X-Forwarded-Proto", "https")
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), "Sitemap: http://viewer.example/sitemap.xml\n") {
+		t.Fatalf("untrusted X-Forwarded-Proto should stay http: %q", w.Body.String())
+	}
+
+	// Direct TLS without auth still produces https.
+	bare := &Server{}
+	r = httptest.NewRequest(http.MethodGet, "https://tls.example/robots.txt", nil)
+	r.TLS = &tls.ConnectionState{}
+	w = httptest.NewRecorder()
+	bare.Handler().ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), "Sitemap: https://tls.example/sitemap.xml\n") {
+		t.Fatalf("r.TLS with nil auth should use https: %q", w.Body.String())
+	}
+
+	// HEAD returns 200 with Content-Length and empty body.
+	r = httptest.NewRequest(http.MethodHead, "http://viewer.example/robots.txt", nil)
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusOK || w.Header().Get("Content-Length") == "" || w.Body.Len() != 0 {
+		t.Fatalf("HEAD robots.txt: code=%d cl=%q len=%d", w.Code, w.Header().Get("Content-Length"), w.Body.Len())
+	}
 }
 
 func TestSitemapXML(t *testing.T) {
@@ -148,6 +200,20 @@ func TestSitemapXML(t *testing.T) {
 	noIdxSrv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://viewer.example/sitemap.xml", nil))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("noindex status = %d, want 404", w.Code)
+	}
+
+	// Malformed Host returns 404; HEAD returns 200 with Content-Length and empty body.
+	rBad := httptest.NewRequest(http.MethodGet, "http://viewer.example/sitemap.xml", nil)
+	rBad.Host = "evil.example\nfoo"
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, rBad)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("malformed host sitemap status = %d, want 404", w.Code)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodHead, "http://viewer.example/sitemap.xml", nil))
+	if w.Code != http.StatusOK || w.Header().Get("Content-Length") == "" || w.Body.Len() != 0 {
+		t.Fatalf("HEAD sitemap.xml: code=%d cl=%q len=%d", w.Code, w.Header().Get("Content-Length"), w.Body.Len())
 	}
 }
 
@@ -283,15 +349,23 @@ func TestPageHeadSEO(t *testing.T) {
 		}
 	}
 
-	// Malicious Host header must be HTML-escaped.
+	// Malicious Host header must be rejected so no unescaped markup or poisoned URLs appear.
 	evilHost := `evil.com"><script>alert(1)</script>`
 	w = req("/", evilHost)
 	body = w.Body.String()
-	if strings.Contains(body, `<script>alert(1)</script>`) {
-		t.Fatalf("unescaped script tag from Host header:\n%s", body)
+	if strings.Contains(body, `evil.com`) || strings.Contains(body, `<script>alert(1)</script>`) || strings.Contains(body, `rel="canonical"`) {
+		t.Fatalf("malformed Host header leaked into rendered head:\n%s", body)
 	}
-	if !strings.Contains(body, `evil.com&#34;&gt;&lt;script&gt;`) {
-		t.Fatalf("expected escaped host in canonical/OG tags")
+
+	// Malicious board name must be safely escaped in HTML attributes and JSON-LD.
+	evilBoard := createBoard(t, boards, `Evil "Board"</script><script>alert(1)</script>`, false)
+	w = req("/?board="+evilBoard.ID, "example.com")
+	body = w.Body.String()
+	if strings.Contains(body, `<script>alert(1)</script>`) {
+		t.Fatalf("unescaped script tag from board name:\n%s", body)
+	}
+	if !strings.Contains(body, `Evil &#34;Board&#34;&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;`) {
+		t.Fatalf("expected HTML-escaped board name in head:\n%s", body)
 	}
 
 	// BaseURL overrides request Host.
