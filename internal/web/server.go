@@ -85,8 +85,11 @@ func (s *Server) invalidateOverview() {
 	s.adminOverview.mu.Unlock()
 }
 
-// Go's built-in table lacks woff2, and slim images ship no /etc/mime.types.
-func init() { _ = mime.AddExtensionType(".woff2", "font/woff2") }
+// Go's built-in table lacks woff2 and ico, and slim images ship no /etc/mime.types.
+func init() {
+	_ = mime.AddExtensionType(".woff2", "font/woff2")
+	_ = mime.AddExtensionType(".ico", "image/x-icon")
+}
 
 func New(cfg *config.Config, boards *board.Manager, creds *fetcher.Credentials, ns *notice.Store, static fs.FS) *Server {
 	a := newAuth(cfg.Admin.Username, cfg.Admin.Password, cfg.Admin.SessionSecret, cfg.Admin.SessionTTL)
@@ -123,9 +126,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /readyz", s.handleReady)
 	mux.HandleFunc("GET /robots.txt", s.handleRobots)
 	mux.HandleFunc("GET /sitemap.xml", s.handleSitemap)
-	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/favicon.svg", http.StatusMovedPermanently)
-	})
 
 	mux.HandleFunc("GET /api/boards", s.handleBoards)
 	mux.HandleFunc("GET /api/admin/overview", s.adminOnly(s.handleAdminOverview))

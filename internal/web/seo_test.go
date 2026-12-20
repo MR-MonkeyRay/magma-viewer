@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"compress/gzip"
 	"crypto/tls"
 	"encoding/json"
@@ -418,6 +419,29 @@ func TestFavicon(t *testing.T) {
 	h := srv.Handler()
 
 	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("/favicon.ico status = %d, want 200", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "image/x-icon") {
+		t.Fatalf("/favicon.ico Content-Type = %q", ct)
+	}
+	if !bytes.HasPrefix(w.Body.Bytes(), []byte{0x00, 0x00, 0x01, 0x00}) {
+		t.Fatalf("/favicon.ico missing ICO header")
+	}
+
+	for _, p := range []string{"/favicon-96x96.png", "/apple-touch-icon.png"} {
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, p, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", p, w.Code)
+		}
+		if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "image/png") {
+			t.Fatalf("%s Content-Type = %q", p, ct)
+		}
+	}
+
+	w = httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/favicon.svg", nil))
 	if w.Code != http.StatusOK {
 		t.Fatalf("/favicon.svg status = %d, want 200", w.Code)
@@ -426,10 +450,12 @@ func TestFavicon(t *testing.T) {
 		t.Fatalf("/favicon.svg Content-Type = %q", ct)
 	}
 
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Host = "example.com"
 	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
-	if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/favicon.svg" {
-		t.Fatalf("/favicon.ico: code=%d location=%q", w.Code, w.Header().Get("Location"))
+	h.ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), `rel="apple-touch-icon"`) {
+		t.Fatalf("/ missing apple-touch-icon link")
 	}
 }
 
@@ -539,7 +565,7 @@ func TestPageHeadSEOEdgeCases(t *testing.T) {
 		{"/docs", http.StatusOK},
 		{"/robots.txt", http.StatusOK},
 		{"/sitemap.xml", http.StatusNotFound},
-		{"/favicon.ico", http.StatusMovedPermanently},
+		{"/favicon.ico", http.StatusOK},
 	} {
 		r := httptest.NewRequest(http.MethodGet, tc.target, nil)
 		r.Host = "nil.example"
