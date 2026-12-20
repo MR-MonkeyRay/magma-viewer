@@ -139,7 +139,7 @@ func writeSEOBytes(w http.ResponseWriter, r *http.Request, ctype string, body []
 
 func (s *Server) handleRobots(w http.ResponseWriter, r *http.Request) {
 	if s.noIndex() {
-		writeSEOBytes(w, r, "text/plain; charset=utf-8", []byte("User-agent: *\nDisallow: /\n"), false)
+		writeSEOBytes(w, r, "text/plain; charset=utf-8", []byte("User-agent: *\nDisallow: /download/\n"), false)
 		return
 	}
 	var b strings.Builder

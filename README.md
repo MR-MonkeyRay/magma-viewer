@@ -86,7 +86,7 @@ curl "http://localhost:8080/api/v1/latest?limit=5"
 - 管理后台（`/admin`）、JSON API（`/api/*`）、下载接口（`/download/*`）以及健康检查端点默认附带 `X-Robots-Tag: noindex`，不会被搜索引擎收录。
 - 隐藏画板会自动输出 `noindex` 且不会出现在 `/sitemap.xml` 中。
 - 站点绑定多个域名或可通过裸 IP 访问时，建议在 `config.yaml` 中配置 `seo.base_url`（例如 `https://viewer.example.com`），以固定 canonical、分享卡片和 sitemap 中的绝对地址。
-- 若完全不希望站点被搜索引擎抓取和收录，可在 `config.yaml` 中设置 `seo.noindex: true`（`/robots.txt` 将禁止抓取，`/sitemap.xml` 返回 404，所有响应附加 `X-Robots-Tag: noindex, nofollow`）。
+- 若完全不希望站点被搜索引擎收录，可在 `config.yaml` 中设置 `seo.noindex: true`：所有页面和响应都会附带 `noindex, nofollow`，`/sitemap.xml` 返回 404；`/robots.txt` 不再列出 Sitemap 且保持允许抓取（仅屏蔽 `/download/`），以便搜索引擎读取 `noindex` 并移除已收录页面。
 
 ### Linux systemd 部署
 

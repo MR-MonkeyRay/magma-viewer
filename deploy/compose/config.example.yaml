@@ -44,5 +44,5 @@ storage:
 #   # 站点对外地址，用于 canonical、分享卡片、robots.txt 和 sitemap.xml 中的绝对地址；
 #   # 不设置时按请求的域名生成。有多个域名或可经 IP 访问时建议设置。
 #   base_url: "https://viewer.example.com"
-#   # 不希望被搜索引擎收录时设为 true：robots.txt 禁止抓取，所有响应带 noindex。
+#   # 不希望被搜索引擎收录时设为 true：所有页面和响应带 noindex, nofollow，sitemap.xml 返回 404（robots.txt 不禁止抓取，以便搜索引擎读到 noindex 并移除已收录页面）。
 #   noindex: false

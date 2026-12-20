@@ -89,7 +89,7 @@ func TestRobotsTxt(t *testing.T) {
 	r = httptest.NewRequest(http.MethodGet, "http://viewer.example/robots.txt", nil)
 	w = httptest.NewRecorder()
 	noIdxSrv.Handler().ServeHTTP(w, r)
-	wantNoIdx := "User-agent: *\nDisallow: /\n"
+	wantNoIdx := "User-agent: *\nDisallow: /download/\n"
 	if w.Body.String() != wantNoIdx {
 		t.Fatalf("noindex body = %q, want %q", w.Body.String(), wantNoIdx)
 	}
