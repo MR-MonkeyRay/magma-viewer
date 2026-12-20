@@ -304,3 +304,23 @@ func TestPageHeadSEO(t *testing.T) {
 		t.Fatalf("BaseURL not reflected in canonical:\n%s", w.Body.String())
 	}
 }
+
+func TestFavicon(t *testing.T) {
+	srv, _ := newSEOPageServer(t, config.SEO{})
+	h := srv.Handler()
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/favicon.svg", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("/favicon.svg status = %d, want 200", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "image/svg+xml") {
+		t.Fatalf("/favicon.svg Content-Type = %q", ct)
+	}
+
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/favicon.svg" {
+		t.Fatalf("/favicon.ico: code=%d location=%q", w.Code, w.Header().Get("Location"))
+	}
+}
