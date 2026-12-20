@@ -27,6 +27,7 @@ type Config struct {
 	Schedule       string   `yaml:"schedule"`
 	Storage        Storage  `yaml:"storage"`
 	Notify         Notify   `yaml:"notify"`
+	SEO            SEO      `yaml:"seo"`
 
 	proxies []netip.Prefix
 }
@@ -54,6 +55,15 @@ type Magma struct {
 type Notify struct {
 	Webhook string `yaml:"webhook"` // POST target; empty disables alerts
 	Format  string `yaml:"format"`  // "json" (default) or "text"
+}
+
+// SEO configures search engine indexing and public URL generation.
+type SEO struct {
+	// BaseURL is the public origin (scheme and host) used for canonical links,
+	// social cards, robots.txt, and sitemap.xml. Empty derives it from requests.
+	BaseURL string `yaml:"base_url"`
+	// NoIndex instructs search engines not to crawl or index the site.
+	NoIndex bool `yaml:"noindex"`
 }
 
 type Storage struct {
@@ -131,6 +141,16 @@ func (c *Config) validate() error {
 	}
 	if c.Notify.Format != "json" && c.Notify.Format != "text" {
 		errs = append(errs, fmt.Errorf("notify.format must be json or text, not %q", c.Notify.Format))
+	}
+	if b := c.SEO.BaseURL; b != "" {
+		u, err := url.Parse(b)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+			u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+			strings.Contains(b, "#") || (u.Path != "" && u.Path != "/") {
+			errs = append(errs, errors.New("seo.base_url must be an http:// or https:// origin such as https://viewer.example.com"))
+		} else {
+			c.SEO.BaseURL = u.Scheme + "://" + u.Host
+		}
 	}
 	for _, p := range c.TrustedProxies {
 		prefix, err := netip.ParsePrefix(p)

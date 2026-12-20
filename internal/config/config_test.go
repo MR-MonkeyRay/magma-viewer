@@ -131,3 +131,24 @@ func TestNotifyConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestSEOConfig(t *testing.T) {
+	c, err := load(t, minimal+`seo: {base_url: "https://a.example/", noindex: true}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SEO.BaseURL != "https://a.example" || !c.SEO.NoIndex {
+		t.Fatalf("seo config: %+v", c.SEO)
+	}
+
+	for name, yaml := range map[string]string{
+		"non-http":   minimal + `seo: {base_url: "ftp://x"}`,
+		"with path":  minimal + `seo: {base_url: "https://x/sub"}`,
+		"with query": minimal + `seo: {base_url: "https://x/?q=1"}`,
+		"not a url":  minimal + `seo: {base_url: "notaurl"}`,
+	} {
+		if _, err := load(t, yaml); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
